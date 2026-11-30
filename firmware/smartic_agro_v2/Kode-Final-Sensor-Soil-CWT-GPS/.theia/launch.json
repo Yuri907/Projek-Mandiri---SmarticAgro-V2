@@ -1,0 +1,539 @@
+* ==============================================================================
+* NAMA PROYEK    : SISTEM CERDAS REKOMENDASI TANAMAN PANGAN BERBASIS KONDISI TANAH UNTUK MENDUKUNG URBAN FARMING YANG BERKELANJUTAN PERKOTAAN
+* TANGGAL        : 18 Oktober 2026
+* INSTANSI       : Politeknik Negeri Lampung
+* AUTHOR         : Yuri Elva dan Meila Ayu Diah Sari
+* DESKRIPSI      : Kode pembacaan sensor NPK-7in1 dan sensor CWT
+* BOARD          : ESP32-S3 ModuBus
+* ==============================================================================
+
+
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <ModbusMaster.h>
+
+// ================= WIFI =================
+const char* WIFI_SSID = "FAMILY";
+const char* WIFI_PASSWORD = "Family26";
+
+// ================= MQTT VPS =================
+const char* MQTT_HOST = "43.173.12.7";
+const uint16_t MQTT_PORT = 1883;
+
+const char* MQTT_USER = "";
+const char* MQTT_PASSWORD = "";
+
+const char* MQTT_TOPIC = "smarticagro/v2/sensor";
+const char* DEVICE_ID = "smartic_agro_01";
+
+WiFiClient wifiClient;
+PubSubClient mqtt(wifiClient);
+
+// ================= INTERVAL =================
+const unsigned long READ_INTERVAL = 10000;          // 10 detik
+const unsigned long WIFI_RETRY_INTERVAL = 10000;    // 10 detik
+const unsigned long MQTT_RETRY_INTERVAL = 5000;     // 5 detik
+const unsigned long BUTTON_DEBOUNCE_MS = 250;
+
+unsigned long lastRead = 0;
+unsigned long lastWiFiAttempt = 0;
+unsigned long lastMQTTAttempt = 0;
+
+// ================= DATA SENSOR NPK =================
+float soilMoistureData = 0;
+float soilTemperatureData = 0;
+uint16_t conductivityData = 0;
+float soilPHData = 0;
+
+uint16_t nitrogenData = 0;
+uint16_t phosphorusData = 0;
+uint16_t potassiumData = 0;
+
+// ================= DATA SENSOR CWT =================
+float airHumidityData = 0;
+float airTemperatureData = 0;
+
+// ================= STATUS SENSOR =================
+bool npkDataReady = false;
+bool cwtDataReady = false;
+bool sampleReady = false;
+
+// ================= STATUS WIFI =================
+bool wifiWasConnected = false;
+
+// ================= TOMBOL BOOT =================
+#define BOOT_BUTTON_PIN 0
+
+volatile bool buttonInterrupt = false;
+
+bool publishPending = false;
+bool hasPressedButton = false;
+
+unsigned long lastButtonPress = 0;
+
+// ================= RS485 MODBUS =================
+#define RS485_RX_PIN 16
+#define RS485_TX_PIN 15
+#define RS485_RTS_PIN 14
+
+#define MODBUS_BAUD 9600
+
+#define NPK_SLAVE_ID 1
+#define CWT_SLAVE_ID 2
+
+HardwareSerial RS485Serial(1);
+
+ModbusMaster npkNode;
+ModbusMaster cwtNode;
+
+// ================= INTERRUPT BOOT =================
+void IRAM_ATTR onBootPressed() {
+ buttonInterrupt = true;
+}
+
+// ================= MODBUS CONTROL =================
+void preTransmission() {
+ digitalWrite(RS485_RTS_PIN, HIGH);
+ delayMicroseconds(200);
+}
+
+void postTransmission() {
+ RS485Serial.flush();
+ delayMicroseconds(200);
+ digitalWrite(RS485_RTS_PIN, LOW);
+}
+
+// Konversi register 16-bit menjadi signed integer
+int16_t toInt16(uint16_t value) {
+ return (int16_t)value;
+}
+
+// ================= WIFI CONNECTION =================
+void maintainWiFi() {
+ if (WiFi.status() == WL_CONNECTED) {
+   if (!wifiWasConnected) {
+     wifiWasConnected = true;
+
+     Serial.println();
+     Serial.println("[WIFI] Terhubung");
+     Serial.print("[WIFI] IP ESP32: ");
+     Serial.println(WiFi.localIP());
+   }
+
+   return;
+ }
+
+ if (wifiWasConnected) {
+   wifiWasConnected = false;
+   Serial.println("[WIFI] Koneksi terputus");
+ }
+
+ unsigned long now = millis();
+
+ if (now - lastWiFiAttempt >= WIFI_RETRY_INTERVAL) {
+   lastWiFiAttempt = now;
+
+   Serial.println("[WIFI] Mencoba menghubungkan kembali...");
+   WiFi.reconnect();
+ }
+}
+
+// ================= MQTT CONNECTION =================
+void maintainMQTT() {
+ if (WiFi.status() != WL_CONNECTED) {
+   return;
+ }
+
+ if (mqtt.connected()) {
+   mqtt.loop();
+   return;
+ }
+
+ unsigned long now = millis();
+
+ if (now - lastMQTTAttempt < MQTT_RETRY_INTERVAL) {
+   return;
+ }
+
+ lastMQTTAttempt = now;
+
+ Serial.println("[MQTT] Menghubungkan ke VPS...");
+
+ String clientId =
+     String(DEVICE_ID) + "_" +
+     String((uint32_t)ESP.getEfuseMac(), HEX);
+
+ bool connected;
+
+ if (strlen(MQTT_USER) > 0) {
+   connected = mqtt.connect(
+     clientId.c_str(),
+     MQTT_USER,
+     MQTT_PASSWORD
+   );
+ } else {
+   connected = mqtt.connect(clientId.c_str());
+ }
+
+ if (connected) {
+   Serial.println("[MQTT] Terhubung ke VPS");
+   Serial.print("[MQTT] Broker: ");
+   Serial.println(MQTT_HOST);
+   Serial.print("[MQTT] Topic: ");
+   Serial.println(MQTT_TOPIC);
+ } else {
+   Serial.print("[MQTT] Koneksi gagal, state = ");
+   Serial.println(mqtt.state());
+ }
+}
+
+// ================= READ NPK 7-IN-1 =================
+bool readNPK() {
+ // Baca register 0x0000 sampai 0x0006
+ uint8_t result =
+     npkNode.readHoldingRegisters(0x0000, 7);
+
+ if (result != npkNode.ku8MBSuccess) {
+   Serial.printf(
+     "[NPK] Gagal dibaca. Modbus error: 0x%02X\n",
+     result
+   );
+
+   npkDataReady = false;
+   return false;
+ }
+
+ // Pemetaan register mengikuti kode awal pengguna
+ soilMoistureData =
+     npkNode.getResponseBuffer(0) / 10.0;
+
+ soilTemperatureData =
+     toInt16(npkNode.getResponseBuffer(1)) / 10.0;
+
+ conductivityData =
+     npkNode.getResponseBuffer(2);
+
+ soilPHData =
+     npkNode.getResponseBuffer(3) / 10.0;
+
+ nitrogenData =
+     npkNode.getResponseBuffer(4);
+
+ phosphorusData =
+     npkNode.getResponseBuffer(5);
+
+ potassiumData =
+     npkNode.getResponseBuffer(6);
+
+ npkDataReady = true;
+
+ Serial.println();
+ Serial.println("========== NPK 7-in-1 ==========");
+
+ Serial.printf(
+   "Suhu tanah       : %.1f C\n",
+   soilTemperatureData
+ );
+
+ Serial.printf(
+   "Kelembapan tanah : %.1f %%RH\n",
+   soilMoistureData
+ );
+
+ Serial.printf(
+   "Konduktivitas EC : %u\n",
+   conductivityData
+ );
+
+ Serial.printf("pH tanah         : %.1f\n", soilPHData);
+ Serial.printf("Nitrogen (N)     : %u\n", nitrogenData);
+ Serial.printf("Fosfor (P)       : %u\n", phosphorusData);
+ Serial.printf("Kalium (K)       : %u\n", potassiumData);
+
+ return true;
+}
+
+// ================= READ CWT-TH02S =================
+bool readCWT() {
+ // Baca 2 register sesuai kode awal
+ uint8_t result =
+     cwtNode.readHoldingRegisters(0x0000, 2);
+
+ if (result != cwtNode.ku8MBSuccess) {
+   Serial.printf(
+     "[CWT] Gagal dibaca. Modbus error: 0x%02X\n",
+     result
+   );
+
+   cwtDataReady = false;
+   return false;
+ }
+
+ airHumidityData =
+     cwtNode.getResponseBuffer(0) / 10.0;
+
+ airTemperatureData =
+     toInt16(cwtNode.getResponseBuffer(1)) / 10.0;
+
+ cwtDataReady = true;
+
+ Serial.println();
+ Serial.println("========== CWT-TH02S ==========");
+
+ Serial.printf(
+   "Suhu udara       : %.1f C\n",
+   airTemperatureData
+ );
+
+ Serial.printf(
+   "Kelembapan udara : %.1f %%RH\n",
+   airHumidityData
+ );
+
+ return true;
+}
+
+// ================= PEMBACAAN SENSOR =================
+void updateSensorData() {
+ // Setiap siklus harus membaca ulang kedua sensor
+ npkDataReady = false;
+ cwtDataReady = false;
+ sampleReady = false;
+
+ Serial.println();
+ Serial.println("========== SENSOR READ ==========");
+
+ bool npkOK = readNPK();
+
+ // Beri jeda antarperangkat Modbus
+ delay(300);
+
+ bool cwtOK = readCWT();
+
+ if (npkOK && cwtOK) {
+   sampleReady = true;
+
+   Serial.println("[SENSOR] Kedua sensor berhasil dibaca");
+   Serial.println("[SENSOR] Data siap digunakan");
+ } else {
+   Serial.println("[SENSOR] Pembacaan belum lengkap");
+   Serial.println("[SENSOR] Publish menunggu data valid");
+ }
+
+ Serial.println("=================================");
+}
+
+// ================= MQTT PUBLISH =================
+bool publishSensorData() {
+ if (!mqtt.connected()) {
+   Serial.println("[MQTT] VPS belum terhubung");
+   return false;
+ }
+
+ if (!sampleReady || !npkDataReady || !cwtDataReady) {
+   Serial.println("[MQTT] Data sensor belum lengkap");
+   return false;
+ }
+
+ char payload[512];
+
+ // Payload bertingkat mengikuti kode awal
+ // dengan nama objek NPK_7_in_1 dan CWT_TH02S.
+ int length = snprintf(
+   payload,
+   sizeof(payload),
+   "{"
+     "\"device_id\":\"%s\","
+     "\"NPK_7_in_1\":{"
+       "\"soil_temperature\":%.1f,"
+       "\"soil_moisture\":%.1f,"
+       "\"soil_ec\":%u,"
+       "\"soil_ph\":%.1f,"
+       "\"nitrogen\":%u,"
+       "\"phosphorus\":%u,"
+       "\"potassium\":%u"
+     "},"
+     "\"CWT_TH02S\":{"
+       "\"air_temperature\":%.1f,"
+       "\"air_humidity\":%.1f"
+     "}"
+   "}",
+   DEVICE_ID,
+   soilTemperatureData,
+   soilMoistureData,
+   conductivityData,
+   soilPHData,
+   nitrogenData,
+   phosphorusData,
+   potassiumData,
+   airTemperatureData,
+   airHumidityData
+ );
+
+ if (length < 0 || length >= (int)sizeof(payload)) {
+   Serial.println("[MQTT] Payload terlalu besar");
+   return false;
+ }
+
+ bool success = mqtt.publish(MQTT_TOPIC, payload);
+
+ if (success) {
+   Serial.println();
+   Serial.println("[MQTT] ===== PUBLISH BERHASIL =====");
+
+   Serial.print("[MQTT] Topic: ");
+   Serial.println(MQTT_TOPIC);
+
+   Serial.println("[MQTT] Payload:");
+   Serial.println(payload);
+
+   Serial.println("[MQTT] ===========================");
+ } else {
+   Serial.println("[MQTT] Publish gagal");
+ }
+
+ return success;
+}
+
+// ================= DETEKSI TOMBOL BOOT =================
+void handleBootButton() {
+ noInterrupts();
+
+ bool pressed = buttonInterrupt;
+ buttonInterrupt = false;
+
+ interrupts();
+
+ if (!pressed) {
+   return;
+ }
+
+ unsigned long now = millis();
+
+ // Debounce tombol
+ if (hasPressedButton &&
+     now - lastButtonPress < BUTTON_DEBOUNCE_MS) {
+   return;
+ }
+
+ lastButtonPress = now;
+ hasPressedButton = true;
+
+ publishPending = true;
+
+ Serial.println();
+ Serial.println("[BUTTON] Tombol BOOT ditekan");
+ Serial.println("[BUTTON] Permintaan publish diterima");
+}
+
+// ================= PROSES PERMINTAAN PUBLISH =================
+void handlePendingPublish() {
+ if (!publishPending) {
+   return;
+ }
+
+ if (!sampleReady || !npkDataReady || !cwtDataReady) {
+   // Tunggu sampai kedua sensor berhasil dibaca
+   return;
+ }
+
+ if (!mqtt.connected()) {
+   // Permintaan tetap menunggu sampai MQTT terhubung
+   return;
+ }
+
+ if (publishSensorData()) {
+   publishPending = false;
+
+   Serial.println("[SYSTEM] Permintaan publish selesai");
+ }
+}
+
+// ================= SETUP =================
+void setup() {
+ Serial.begin(115200);
+ delay(1000);
+
+ Serial.println();
+ Serial.println("=================================");
+ Serial.println("       SMARTIC AGRO V2");
+ Serial.println("          ESP32-S3");
+ Serial.println("=================================");
+
+ // Tombol BOOT
+ pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
+
+ attachInterrupt(
+   digitalPinToInterrupt(BOOT_BUTTON_PIN),
+   onBootPressed,
+   FALLING
+ );
+
+ // RS485
+ pinMode(RS485_RTS_PIN, OUTPUT);
+ digitalWrite(RS485_RTS_PIN, LOW);
+
+ RS485Serial.begin(
+   MODBUS_BAUD,
+   SERIAL_8N1,
+   RS485_RX_PIN,
+   RS485_TX_PIN
+ );
+
+ // Sensor NPK 7-in-1
+ npkNode.begin(NPK_SLAVE_ID, RS485Serial);
+ npkNode.preTransmission(preTransmission);
+ npkNode.postTransmission(postTransmission);
+
+ // Sensor CWT-TH02S
+ cwtNode.begin(CWT_SLAVE_ID, RS485Serial);
+ cwtNode.preTransmission(preTransmission);
+ cwtNode.postTransmission(postTransmission);
+
+ // MQTT VPS
+ mqtt.setServer(MQTT_HOST, MQTT_PORT);
+ mqtt.setBufferSize(512);
+ mqtt.setSocketTimeout(2);
+
+ // Wi-Fi
+ WiFi.mode(WIFI_STA);
+ WiFi.setAutoReconnect(true);
+ WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+ lastWiFiAttempt = millis();
+ lastMQTTAttempt = millis();
+
+ Serial.println("[WIFI] Menghubungkan ke Wi-Fi...");
+ Serial.println("[MQTT] Server: 43.173.12.7:1883");
+ Serial.println("[SYSTEM] Pembacaan sensor setiap 10 detik");
+ Serial.println("[SYSTEM] Publish MQTT hanya saat tombol BOOT ditekan");
+ Serial.println("[SYSTEM] NPK membaca 7 register");
+ Serial.println("[SYSTEM] CWT-TH02S membaca 2 register");
+}
+
+// ================= MAIN LOOP =================
+void loop() {
+ // 1. Jaga koneksi Wi-Fi dan MQTT
+ maintainWiFi();
+ maintainMQTT();
+
+ // 2. Layani koneksi MQTT
+ mqtt.loop();
+
+ // 3. Baca kedua sensor setiap 10 detik
+ unsigned long now = millis();
+
+ if (now - lastRead >= READ_INTERVAL) {
+   lastRead = now;
+
+   updateSensorData();
+ }
+
+ // 4. Deteksi penekanan tombol BOOT
+ handleBootButton();
+
+ // 5. Kirim hanya jika BOOT ditekan dan data siap
+ handlePendingPublish();
+
+ delay(10);
+}
