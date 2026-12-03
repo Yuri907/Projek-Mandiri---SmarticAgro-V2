@@ -1,0 +1,445 @@
+@import 'tailwindcss';
+@import 'leaflet/dist/leaflet.css';
+@import 'leaflet.markercluster/dist/MarkerCluster.css';
+@import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../views/**/*.blade.php';
+@source '../js/**/*.js';
+
+@theme {
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --color-canvas: #f2f8f4;
+    --color-canvas-warm: #ffffff;
+    --color-surface: #ffffff;
+    --color-surface-soft: #f1f8f3;
+    --color-surface-mint: #eafaf0;
+    --color-surface-sage: #daf3e2;
+    --color-ink: #0d2014;
+    --color-ink-secondary: #24432f;
+    --color-ink-muted: #52755e;
+    --color-accent: #1e7039;
+    --color-accent-strong: #15552b;
+    --color-accent-soft: #d8f8de;
+    --color-stroke: rgba(226, 232, 240, 0.9);
+}
+
+:root {
+    --canvas: #e8f7ec;
+    --canvas-warm: #f4fbf6;
+    --surface: rgba(255, 255, 255, 0.80);
+    --surface-soft: rgba(255, 255, 255, 0.65);
+    --surface-mint: #e5f9ec;
+    --surface-sage: #d4f4de;
+    --ink: #0d2014;
+    --ink-secondary: #24432f;
+    --ink-muted: #52755e;
+    --accent: #1e7039;
+    --accent-strong: #15552b;
+    --accent-soft: #d8f8de;
+    --stroke: rgba(255, 255, 255, 0.90);
+    --shadow-soft: 0 10px 30px -5px rgba(20, 70, 30, 0.06);
+    --shadow-elevated: 0 16px 40px -6px rgba(20, 70, 30, 0.09);
+    --radius-card: 26px;
+    --radius-hero: 30px;
+    --radius-control: 14px;
+}
+
+body {
+    background: url('/images/background.webp') center center / cover no-repeat fixed;
+    background-attachment: fixed;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* ==========================================================================
+   GLASSMORPHISM / LIQUID FROSTED GLASS UTILITIES
+   ========================================================================== */
+
+.glass-panel {
+    background: rgba(255, 255, 255, 0.48) !important;
+    backdrop-filter: blur(28px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.78) !important;
+    box-shadow: 0 16px 40px -6px rgba(10, 35, 18, 0.14), inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+.glass-card {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.60) 0%, rgba(255, 255, 255, 0.36) 100%);
+    backdrop-filter: blur(24px) saturate(175%);
+    -webkit-backdrop-filter: blur(24px) saturate(175%);
+    border: 1.5px solid rgba(255, 255, 255, 0.80);
+    box-shadow: 0 12px 32px -4px rgba(10, 35, 18, 0.12), inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.95);
+    border-radius: 22px;
+    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card:hover {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.48) 100%);
+    border-color: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 16px 38px -4px rgba(10, 35, 18, 0.16), inset 0 1.5px 1px 0 rgba(255, 255, 255, 1);
+    transform: translateY(-1.5px);
+}
+
+.glass-pill {
+    background: rgba(255, 255, 255, 0.55);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.80);
+    box-shadow: 0 2px 8px rgba(10, 35, 18, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.glass-button-active {
+    background: linear-gradient(135deg, #1b5e32 0%, #134424 100%) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    box-shadow: 0 4px 14px rgba(19, 68, 36, 0.40) !important;
+}
+
+/* Custom Leaflet Styling for frosted glass theme */
+.leaflet-container {
+    font-family: inherit;
+    background-color: #d8ebd9;
+    border-radius: var(--radius-hero);
+}
+
+.leaflet-popup-content-wrapper {
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 16px;
+    box-shadow: 0 10px 25px -4px rgba(20, 55, 32, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    padding: 0;
+    overflow: hidden;
+}
+
+.leaflet-popup-content {
+    margin: 0;
+    line-height: 1.35;
+}
+
+.leaflet-popup-tip {
+    background: rgba(255, 255, 255, 0.92);
+}
+
+.leaflet-container a.leaflet-popup-close-button {
+    top: 6px;
+    right: 8px;
+    color: #64748b;
+    font-size: 14px;
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #f1f5f9;
+    transition: all 0.15s ease;
+}
+
+.leaflet-container a.leaflet-popup-close-button:hover {
+    color: #0f172a;
+    background: #e2e8f0;
+}
+
+/* Pulse animation for the latest global point */
+@keyframes pulse-ring {
+    0% {
+        transform: scale(0.9);
+        opacity: 0.9;
+    }
+    70% {
+        transform: scale(2.2);
+        opacity: 0;
+    }
+    100% {
+        transform: scale(2.2);
+        opacity: 0;
+    }
+}
+
+.marker-latest-pulse::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: -6px;
+    right: -6px;
+    bottom: -6px;
+    border-radius: 50%;
+    background-color: rgba(46, 125, 77, 0.4);
+    animation: pulse-ring 2.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    pointer-events: none;
+}
+
+/* Subtly animated metric change highlight */
+@keyframes metric-flash {
+    0% {
+        background-color: rgba(46, 125, 77, 0.12);
+    }
+    100% {
+        background-color: transparent;
+    }
+}
+
+.metric-updated {
+    animation: metric-flash 1.2s ease-out;
+}
+
+/* Custom SMARTIC AGRO Distribution Cluster styling */
+.smartic-cluster-wrapper {
+    background: transparent !important;
+    border: none !important;
+}
+
+.smartic-cluster {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+}
+
+.smartic-cluster-halo {
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(34, 197, 94, 0.4) 0%, rgba(16, 185, 129, 0.15) 60%, rgba(5, 150, 105, 0) 100%);
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease;
+    z-index: 1;
+}
+
+.smartic-cluster:hover .smartic-cluster-halo {
+    transform: scale(1.22);
+    background: radial-gradient(circle, rgba(74, 222, 128, 0.55) 0%, rgba(34, 197, 94, 0.25) 65%, rgba(16, 185, 129, 0) 100%);
+}
+
+.smartic-cluster-core {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    color: #ffffff;
+    font-weight: 800;
+    font-family: 'JetBrains Mono', monospace;
+    border: 2px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 4px 16px rgba(15, 60, 35, 0.35), inset 0 1px 2px rgba(255, 255, 255, 0.35);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.smartic-cluster:hover .smartic-cluster-core {
+    transform: scale(1.08);
+    box-shadow: 0 8px 24px rgba(15, 60, 35, 0.45);
+}
+
+.smartic-cluster-small .smartic-cluster-core {
+    width: 38px;
+    height: 38px;
+    font-size: 11px;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+}
+
+.smartic-cluster-medium .smartic-cluster-core {
+    width: 46px;
+    height: 46px;
+    font-size: 12px;
+    background: linear-gradient(135deg, #059669 0%, #047857 100%);
+}
+
+.smartic-cluster-large .smartic-cluster-core {
+    width: 54px;
+    height: 54px;
+    font-size: 13px;
+    background: linear-gradient(135deg, #047857 0%, #065f46 100%);
+}
+
+.smartic-cluster-xlarge .smartic-cluster-core {
+    width: 62px;
+    height: 62px;
+    font-size: 14px;
+    background: linear-gradient(135deg, #065f46 0%, #064e3b 100%);
+}
+
+/* Cluster with Latest Point */
+.smartic-cluster-has-latest .smartic-cluster-core {
+    border: 2.5px solid #fef08a !important;
+}
+
+.smartic-cluster-has-latest .smartic-cluster-halo {
+    background: radial-gradient(circle, rgba(234, 179, 8, 0.45) 0%, rgba(34, 197, 94, 0.25) 60%, rgba(16, 185, 129, 0) 100%);
+    animation: cluster-latest-pulse 2.2s infinite ease-in-out;
+}
+
+.smartic-cluster-tag {
+    font-size: 7px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #fef08a;
+    line-height: 1;
+    margin-top: 1px;
+}
+
+@keyframes cluster-latest-pulse {
+    0%, 100% { transform: scale(1); opacity: 0.85; }
+    50% { transform: scale(1.3); opacity: 1; }
+}
+
+/* Fallback Leaflet Marker Cluster styling */
+.marker-cluster-small,
+.marker-cluster-medium,
+.marker-cluster-large {
+    background-color: rgba(46, 125, 77, 0.2) !important;
+}
+
+.marker-cluster-small div,
+.marker-cluster-medium div,
+.marker-cluster-large div {
+    background-color: #1e5a36 !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    font-family: 'JetBrains Mono', monospace !important;
+    font-size: 11px !important;
+    border-radius: 50% !important;
+    box-shadow: 0 4px 12px rgba(30, 90, 54, 0.3) !important;
+}
+
+/* ==========================================================================
+   SMARTIC AGRO — Clean Distribution Dots (Light, spatial, uncrowded)
+   ========================================================================== */
+
+#monitoring-leaflet-map {
+    --dot-size: 7px;
+    --dot-selected-size: 11px;
+    --dot-latest-size: 13px;
+}
+
+#monitoring-leaflet-map.map-zoom-city {
+    --dot-size: 6px;
+    --dot-selected-size: 10px;
+    --dot-latest-size: 12px;
+}
+
+#monitoring-leaflet-map.map-zoom-mid {
+    --dot-size: 7px;
+    --dot-selected-size: 11px;
+    --dot-latest-size: 13px;
+}
+
+#monitoring-leaflet-map.map-zoom-close {
+    --dot-size: 8px;
+    --dot-selected-size: 12px;
+    --dot-latest-size: 14px;
+}
+
+.dist-dot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    background: transparent !important;
+    border: none !important;
+}
+
+.dist-dot-inner {
+    width: var(--dot-size, 7px);
+    height: var(--dot-size, 7px);
+    border-radius: 50%;
+    background-color: #1e7039;
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 4px rgba(30, 112, 57, 0.35);
+    transition: transform 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dist-dot:hover .dist-dot-inner {
+    transform: scale(1.35);
+    background-color: #15552b;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 0 8px rgba(30, 112, 57, 0.5);
+    z-index: 1000;
+}
+
+/* Selected Point: Clean 10–12px emphasis with slim ring */
+.dist-dot-selected .dist-dot-inner {
+    width: var(--dot-selected-size, 11px) !important;
+    height: var(--dot-selected-size, 11px) !important;
+    background-color: #0f172a;
+    border: 1.5px solid #ffffff;
+    box-shadow: 0 0 0 3px rgba(30, 112, 57, 0.45), 0 2px 5px rgba(0, 0, 0, 0.28);
+    z-index: 1001;
+}
+
+/* Latest Point: Clean 12–14px emphasis with refined deep green ring */
+.dist-dot-latest .dist-dot-inner {
+    width: var(--dot-latest-size, 13px) !important;
+    height: var(--dot-latest-size, 13px) !important;
+    background-color: #1e7039;
+    border: 1.5px solid #ffffff;
+    box-shadow: 0 0 0 3px rgba(30, 112, 57, 0.38), 0 2px 5px rgba(0, 0, 0, 0.25);
+    animation: dist-dot-subtle-pulse 2.4s infinite ease-in-out;
+    z-index: 1002;
+}
+
+@keyframes dist-dot-subtle-pulse {
+    0%, 100% {
+        box-shadow: 0 0 0 2px rgba(30, 112, 57, 0.45), 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    50% {
+        box-shadow: 0 0 0 5px rgba(30, 112, 57, 0.16), 0 2px 5px rgba(0, 0, 0, 0.25);
+    }
+}
+
+/* Precision circular sampling marker */
+.precision-marker {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.precision-marker:hover {
+    transform: scale(1.2);
+    z-index: 1000 !important;
+}
+
+.precision-marker-inner {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background-color: #1e7039;
+    border: 1px solid #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 4px rgba(30, 112, 57, 0.35);
+}
+
+.precision-marker-latest .precision-marker-inner {
+    width: 13px;
+    height: 13px;
+    background-color: #1e7039;
+    border: 1.5px solid #ffffff;
+    box-shadow: 0 0 0 3px rgba(30, 112, 57, 0.38), 0 2px 5px rgba(0, 0, 0, 0.25);
+}
+
+.precision-marker-selected .precision-marker-inner {
+    width: 12px;
+    height: 12px;
+    background-color: #0f172a;
+    border: 1.5px solid #ffffff;
+    box-shadow: 0 0 0 3px rgba(30, 112, 57, 0.45), 0 2px 5px rgba(0, 0, 0, 0.28);
+}
+
+/* Map control floating toolbars */
+.map-floating-bar {
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.08);
+}
