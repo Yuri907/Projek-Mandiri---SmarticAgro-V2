@@ -40,7 +40,7 @@
     "src": "node_modules/.pnpm/leaflet@1.9.4/node_modules/leaflet/dist/images/marker-icon.png"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CL8Mn0Ka.css",
+    "file": "assets/app-CNABAQxf.css",
     "name": "app",
     "names": [
       "app.css"
@@ -54,7 +54,7 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-CfmTl0gv.js",
+    "file": "assets/app-BXVSMWad.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true

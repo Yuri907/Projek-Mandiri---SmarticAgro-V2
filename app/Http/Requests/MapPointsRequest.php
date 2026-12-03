@@ -15,7 +15,7 @@ class MapPointsRequest extends FormRequest
     {
         return [
             'bbox' => ['nullable', 'string', 'max:120'],
-            'limit' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'cursor' => ['nullable', 'string', 'max:255'],
         ];
     }

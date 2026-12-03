@@ -511,7 +511,7 @@ export function createMonitoringMap(containerId, options = {}) {
 
     async function loadPoints() {
         try {
-            const response = await fetch('/api/v1/monitoring/points?limit=1000', {
+            const response = await fetch('/api/v1/monitoring/points?limit=10000', {
                 headers: { 'Accept': 'application/json' }
             });
 
