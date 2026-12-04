@@ -1,0 +1,17 @@
+require('dotenv').config();
+
+module.exports = {
+    broker: process.env.MQTT_BROKER || '43.173.30.155',
+    port: parseInt(process.env.MQTT_PORT, 10) || 1883,
+    topic: process.env.MQTT_TOPIC || 'smarticagro/v2/sensor',
+    commandTopic: process.env.MQTT_COMMAND_TOPIC || 'smarticagro/v2/command',
+    recommendationTopic: process.env.MQTT_RECOMMENDATION_TOPIC || 'smartfarming/recommendation',
+    clientId: process.env.MQTT_CLIENT_ID || `smartic-app-${require('os').hostname()}`,
+    options: {
+        clean: true,
+        reconnectPeriod: 5000,
+        connectTimeout: 30000,
+        ...(process.env.MQTT_USERNAME ? { username: process.env.MQTT_USERNAME } : {}),
+        ...(process.env.MQTT_PASSWORD ? { password: process.env.MQTT_PASSWORD } : {})
+    }
+};

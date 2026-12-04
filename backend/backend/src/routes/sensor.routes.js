@@ -1,0 +1,11 @@
+const express = require('express');
+const router = express.Router();
+const controller = require('../controllers/sensor.controller');
+const verifyToken = require('../middleware/auth.middleware');
+
+router.get('/sensor/latest', controller.getLatestData);
+router.post('/sensor/request', verifyToken, controller.requestSensorSample);
+router.post('/sensor/save', verifyToken, controller.saveLatestData);
+router.get('/health', controller.getHealth);
+
+module.exports = router;
