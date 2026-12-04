@@ -1,3 +1,13 @@
+/*
+* ==============================================================================
+* NAMA PROYEK    : Smartic Agro V2
+* TANGGAL        : 15 Desember 2026
+* INSTANSI       : Politeknik Negeri Lampung
+* AUTHOR         : Yuri Elva dan Meila Ayu Diah Sari
+* DESKRIPSI      : Kode pembacaan sensor NPK-7in1 - sensor CWT - Modul GPS
+* BOARD          : ESP32-S3 ModuBus
+* ==============================================================================
+ */
 
 #include <WiFi.h>
 #include <PubSubClient.h>
@@ -20,7 +30,7 @@ const char* WIFI_PASSWORD = "SmarticAgroV2";
 // ==================================================
 // MQTT VPS
 // ==================================================
-const char* MQTT_HOST = "43.173.30.155";
+const char* MQTT_HOST = "43.173.30.155";   // VPS baru (akun sendiri)
 const uint16_t MQTT_PORT = 1883;
 
 const char* MQTT_USER = "esp32_node";
@@ -857,6 +867,46 @@ const char* validateSensorData() {
 }
 
 // ==================================================
+// [BARU] CEK NILAI 0
+// Mengisi 'out' dengan daftar parameter yang bernilai 0.
+// Return true jika ada minimal satu parameter bernilai 0.
+// ==================================================
+bool findZeroParams(char* out, size_t size) {
+
+  struct Param {
+    const char* name;
+    float value;
+  };
+
+  Param params[] = {
+    {"soil_temperature", soilTemperatureData},
+    {"soil_moisture",    soilMoistureData},
+    {"soil_ec",          (float)conductivityData},
+    {"soil_ph",          soilPHData},
+    {"nitrogen",         (float)nitrogenData},
+    {"phosphorus",       (float)phosphorusData},
+    {"potassium",        (float)potassiumData},
+    {"air_temperature",  airTemperatureData},
+    {"air_humidity",     airHumidityData}
+  };
+
+  out[0] = '\0';
+  bool found = false;
+
+  for (uint8_t i = 0; i < sizeof(params) / sizeof(params[0]); i++) {
+
+    if (params[i].value == 0) {
+
+      if (found) strlcat(out, ", ", size);
+      strlcat(out, params[i].name, size);
+      found = true;
+    }
+  }
+
+  return found;
+}
+
+// ==================================================
 // [BARU] AMBIL SAMPEL BARU + BUAT SNAPSHOT PAYLOAD
 // Dipanggil sekali saat tombol BOOT ditekan.
 // ==================================================
@@ -894,6 +944,55 @@ bool captureSample() {
     );
 
     return false;
+  }
+
+  // ==================================================
+  // [BARU] TOLAK DATA JIKA ADA PARAMETER BERNILAI 0
+  // Sensor dibaca ulang sampai SENSOR_READ_RETRY kali.
+  // Jika masih ada nilai 0, data TIDAK dikirim dan
+  // sample_id TIDAK terpakai.
+  // ==================================================
+  char zeroList[160];
+  uint8_t zeroTry = 1;
+
+  while (findZeroParams(zeroList, sizeof(zeroList))) {
+
+    Serial.printf(
+      "[SAMPEL] Percobaan %u/%u: ada nilai 0 -> %s\n",
+      zeroTry,
+      SENSOR_READ_RETRY,
+      zeroList
+    );
+
+    if (zeroTry >= SENSOR_READ_RETRY) {
+
+      Serial.printf(
+        "[SAMPEL] DITOLAK: nilai 0 pada %s\n",
+        zeroList
+      );
+
+      Serial.println(
+        "[SAMPEL] Data TIDAK dikirim. Tancapkan probe lebih dalam, "
+        "tunggu 10-20 detik, lalu tekan BOOT lagi"
+      );
+
+      return false;
+    }
+
+    zeroTry++;
+
+    smartDelay(1000);
+
+    updateSensorData();
+
+    if (!(sampleReady && npkDataReady && cwtDataReady)) {
+
+      Serial.println(
+        "[SAMPEL] GAGAL: sensor tidak terbaca saat baca ulang, TIDAK ada data dikirim"
+      );
+
+      return false;
+    }
   }
 
   // 2. Ambil jam TEPAT setelah sensor dibaca
