@@ -214,6 +214,10 @@ class DemoSensorRepository implements SensorReadRepository
     public function streamForExport(string $range = 'all', ?string $query = null): \Generator
     {
         $filtered = $this->filterReadings($range, $query);
+
+        // Exports follow the original dataset layout: oldest record (smallest key) first.
+        usort($filtered, fn (SensorReading $a, SensorReading $b) => strnatcmp($a->record_key, $b->record_key));
+
         foreach ($filtered as $reading) {
             yield $reading;
         }

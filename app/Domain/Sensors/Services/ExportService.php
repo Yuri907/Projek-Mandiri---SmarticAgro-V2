@@ -5,28 +5,50 @@ namespace App\Domain\Sensors\Services;
 use App\Domain\Sensors\Contracts\SensorReadRepository;
 use App\Domain\Sensors\DTOs\SensorReading;
 use App\Domain\Sensors\Support\XlsxWriter;
-use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ExportService
 {
+    /**
+     * Export columns, in order. Names match the team's original dataset exactly.
+     */
     public const COLUMNS = [
-        'received_at' => 'Waktu Diterima',
-        'device_id' => 'Device ID',
-        'sample_id' => 'Sample ID',
-        'soil_temperature' => 'Suhu Tanah (°C)',
-        'soil_moisture' => 'Kelembapan Tanah',
-        'soil_ec' => 'EC Tanah',
-        'soil_ph' => 'pH Tanah',
-        'nitrogen' => 'Nitrogen (N)',
-        'phosphorus' => 'Fosfor (P)',
-        'potassium' => 'Kalium (K)',
-        'air_temperature' => 'Suhu Udara (°C)',
-        'air_humidity' => 'Kelembapan Udara (%)',
-        'altitude' => 'Ketinggian (m)',
-        'latitude' => 'Latitude',
-        'longitude' => 'Longitude',
+        'id',
+        'device_id',
+        'sample_id',
+        'soil_temperature',
+        'soil_moisture',
+        'soil_ec',
+        'soil_ph',
+        'nitrogen',
+        'phosphorus',
+        'potassium',
+        'air_temperature',
+        'air_humidity',
+        'altitude',
+        'latitude',
+        'longitude',
+        'tanggal',
+        'waktu',
+    ];
+
+    /**
+     * Number of decimals per numeric sensor column (mirrors the PostgreSQL column scale).
+     */
+    protected const DECIMALS = [
+        'soil_temperature' => 2,
+        'soil_moisture' => 2,
+        'soil_ec' => 0,
+        'soil_ph' => 2,
+        'nitrogen' => 0,
+        'phosphorus' => 0,
+        'potassium' => 0,
+        'air_temperature' => 2,
+        'air_humidity' => 2,
+        'altitude' => 2,
+        'latitude' => 8,
+        'longitude' => 8,
     ];
 
     public function __construct(
@@ -70,44 +92,94 @@ class ExportService
     }
 
     /**
-     * Format a SensorReading DTO into an export row array.
+     * Format a number with a fixed number of decimals, without thousand separators.
+     */
+    protected static function formatNumber(?float $value, int $decimals): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        return number_format($value, $decimals, '.', '');
+    }
+
+    /**
+     * Convert received_at to local (WIB) time, or null when missing/unparseable.
+     */
+    protected function localReceivedAt(SensorReading $reading): ?CarbonImmutable
+    {
+        if (empty($reading->received_at)) {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse($reading->received_at)
+                ->setTimezone(config('sensors.timezone', 'Asia/Jakarta'));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Format a SensorReading DTO into an export row array, in COLUMNS order.
+     *
+     * For CSV, tanggal/waktu are "YYYY-MM-DD" / "HH:MM:SS" strings.
+     * For Excel, tanggal is a whole-day serial and waktu a fraction of a day, so that
+     * Excel stores them as real date/time values (styled by XlsxWriter).
      *
      * @return array<int, mixed>
      */
-    public function formatReadingRow(SensorReading $reading): array
+    public function formatReadingRow(SensorReading $reading, bool $forExcel = false): array
     {
-        $timezone = config('sensors.timezone', 'Asia/Jakarta');
-        $timeStr = '';
-
-        if (! empty($reading->received_at)) {
-            try {
-                $timeStr = Carbon::parse($reading->received_at)
-                    ->setTimezone($timezone)
-                    ->toIso8601String();
-            } catch (\Throwable) {
-                $timeStr = $reading->received_at;
-            }
-        } else {
-            $timeStr = 'N/A';
-        }
-
-        return [
-            $timeStr,
+        $row = [
+            self::sanitizeCellValue($reading->record_key),
             self::sanitizeCellValue($reading->device_id),
             self::sanitizeCellValue($reading->sample_id),
-            $reading->soil_temperature ?? '',
-            $reading->soil_moisture ?? '',
-            $reading->soil_ec ?? '',
-            $reading->soil_ph ?? '',
-            $reading->nitrogen ?? '',
-            $reading->phosphorus ?? '',
-            $reading->potassium ?? '',
-            $reading->air_temperature ?? '',
-            $reading->air_humidity ?? '',
-            $reading->altitude ?? '',
-            $reading->latitude ?? '',
-            $reading->longitude ?? '',
         ];
+
+        foreach (self::DECIMALS as $field => $decimals) {
+            $row[] = self::formatNumber($reading->{$field}, $decimals);
+        }
+
+        $local = $this->localReceivedAt($reading);
+
+        if ($local === null) {
+            $row[] = '';
+            $row[] = '';
+        } elseif ($forExcel) {
+            $row[] = XlsxWriter::excelDateSerial((int) $local->format('Y'), (int) $local->format('n'), (int) $local->format('j'));
+            $row[] = XlsxWriter::excelTimeSerial((int) $local->format('G'), (int) $local->format('i'), (int) $local->format('s'));
+        } else {
+            $row[] = $local->format('Y-m-d');
+            $row[] = $local->format('H:i:s');
+        }
+
+        return $row;
+    }
+
+    /**
+     * Excel display format per column index (see XlsxWriter styles).
+     *
+     * @return array<int, string>
+     */
+    protected function excelColumnFormats(): array
+    {
+        $formats = [];
+        foreach (self::COLUMNS as $index => $column) {
+            $decimals = array_key_exists($column, self::DECIMALS) ? self::DECIMALS[$column] : null;
+
+            if ($column === 'tanggal') {
+                $formats[$index] = XlsxWriter::FORMAT_DATE;
+            } elseif ($column === 'waktu') {
+                $formats[$index] = XlsxWriter::FORMAT_TIME;
+            } elseif ($decimals === 2) {
+                $formats[$index] = XlsxWriter::FORMAT_2DP;
+            } elseif ($decimals === 8) {
+                $formats[$index] = XlsxWriter::FORMAT_8DP;
+            }
+        }
+
+        return $formats;
     }
 
     public function streamCsv(string $range = 'all', ?string $query = null): StreamedResponse
@@ -125,15 +197,12 @@ class ExportService
         return response()->streamDownload(function () use ($range, $query) {
             $output = fopen('php://output', 'w');
 
-            // Write UTF-8 BOM for Excel compatibility
-            fwrite($output, "\xEF\xBB\xBF");
+            // No BOM: the header must start exactly with "id" so tools like pandas
+            // read the first column name correctly.
+            fputcsv($output, self::COLUMNS, ',', '"', '\\', "\n");
 
-            // Write Header Row
-            fputcsv($output, array_values(self::COLUMNS));
-
-            // Stream readings
             foreach ($this->repository->streamForExport($range, $query) as $reading) {
-                fputcsv($output, $this->formatReadingRow($reading));
+                fputcsv($output, $this->formatReadingRow($reading), ',', '"', '\\', "\n");
             }
 
             fclose($output);
@@ -154,11 +223,11 @@ class ExportService
 
         $rowGenerator = function () use ($range, $query) {
             foreach ($this->repository->streamForExport($range, $query) as $reading) {
-                yield $this->formatReadingRow($reading);
+                yield $this->formatReadingRow($reading, true);
             }
         };
 
-        XlsxWriter::writeToFile($tempPath, array_values(self::COLUMNS), $rowGenerator());
+        XlsxWriter::writeToFile($tempPath, self::COLUMNS, $rowGenerator(), $this->excelColumnFormats());
 
         $headers = [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

@@ -6,13 +6,50 @@ use ZipArchive;
 
 class XlsxWriter
 {
+    /** Display formats that can be assigned to a column via $columnFormats. */
+    public const FORMAT_DATE = 'date';      // yyyy-mm-dd
+
+    public const FORMAT_TIME = 'time';      // hh:mm:ss
+
+    public const FORMAT_2DP = 'decimal2';   // 0.00
+
+    public const FORMAT_8DP = 'decimal8';   // 0.00000000
+
+    /** Style index (cellXfs position in styles.xml) for each display format. */
+    protected const STYLE_INDEX = [
+        self::FORMAT_DATE => 2,
+        self::FORMAT_TIME => 3,
+        self::FORMAT_2DP => 4,
+        self::FORMAT_8DP => 5,
+    ];
+
+    /**
+     * Excel serial number for a calendar date (whole days since 1899-12-30).
+     */
+    public static function excelDateSerial(int $year, int $month, int $day): int
+    {
+        $timestamp = gmmktime(0, 0, 0, $month, $day, $year);
+
+        return intdiv($timestamp, 86400) + 25569;
+    }
+
+    /**
+     * Excel serial number for a time of day (fraction of a day).
+     */
+    public static function excelTimeSerial(int $hour, int $minute, int $second): float
+    {
+        return ($hour * 3600 + $minute * 60 + $second) / 86400;
+    }
+
     /**
      * Generate an XLSX file at $destinationPath from a header row and rows generator.
      *
      * @param  array<int, string>  $headers
      * @param  iterable<array<int, mixed>>  $rows
+     * @param  array<int, string>  $columnFormats  Column index => one of the FORMAT_* constants.
+     *                                             Numeric cells in that column get that display format.
      */
-    public static function writeToFile(string $destinationPath, array $headers, iterable $rows): void
+    public static function writeToFile(string $destinationPath, array $headers, iterable $rows, array $columnFormats = []): void
     {
         $tempDir = sys_get_temp_dir().'/xlsx_'.bin2hex(random_bytes(8));
         mkdir($tempDir, 0777, true);
@@ -54,9 +91,14 @@ class XlsxWriter
             '</workbook>';
         file_put_contents($tempDir.'/xl/workbook.xml', $workbookXml);
 
-        // 5. xl/styles.xml (minimal styling with bold header support)
+        // 5. xl/styles.xml (bold header + date/time/decimal number formats)
         $stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'.
             '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'.
+            '<numFmts count="3">'.
+            '<numFmt numFmtId="164" formatCode="yyyy\-mm\-dd"/>'.
+            '<numFmt numFmtId="165" formatCode="hh:mm:ss"/>'.
+            '<numFmt numFmtId="166" formatCode="0.00000000"/>'.
+            '</numFmts>'.
             '<fonts count="2">'.
             '<font><name val="Calibri"/><sz val="11"/><color theme="1"/></font>'.
             '<font><b/><name val="Calibri"/><sz val="11"/><color theme="1"/></font>'.
@@ -64,9 +106,13 @@ class XlsxWriter
             '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'.
             '<borders count="1"><border><left/><right/><top/><bottom/></border></borders>'.
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'.
-            '<cellXfs count="2">'.
+            '<cellXfs count="6">'.
             '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'.
             '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'.
+            '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'.
+            '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'.
+            '<xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'.
+            '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'.
             '</cellXfs>'.
             '</styleSheet>';
         file_put_contents($tempDir.'/xl/styles.xml', $stylesXml);
@@ -97,7 +143,11 @@ class XlsxWriter
                     // Empty cell
                     continue;
                 } elseif (is_numeric($val)) {
-                    fwrite($sheetFile, '<c r="'.$cellRef.'"><v>'.(float) $val.'</v></c>');
+                    $format = $columnFormats[$colIndex] ?? null;
+                    $style = ($format !== null && array_key_exists($format, self::STYLE_INDEX))
+                        ? ' s="'.self::STYLE_INDEX[$format].'"'
+                        : '';
+                    fwrite($sheetFile, '<c r="'.$cellRef.'"'.$style.'><v>'.self::numberToXml($val).'</v></c>');
                 } else {
                     $escaped = htmlspecialchars((string) $val, ENT_XML1, 'UTF-8');
                     fwrite($sheetFile, '<c r="'.$cellRef.'" t="inlineStr"><is><t>'.$escaped.'</t></is></c>');
@@ -140,6 +190,21 @@ class XlsxWriter
         @rmdir($tempDir.'/xl');
         @rmdir($tempDir.'/_rels');
         @rmdir($tempDir);
+    }
+
+    /**
+     * Render a numeric value for a <v> element without scientific notation or locale issues.
+     */
+    protected static function numberToXml(int|float|string $value): string
+    {
+        if (is_int($value) || (is_string($value) && preg_match('/^-?\d+(\.\d+)?$/', $value))) {
+            return (string) $value;
+        }
+
+        // Up to 15 significant digits (Excel's precision), trailing zeros trimmed.
+        $str = rtrim(rtrim(sprintf('%.15F', (float) $value), '0'), '.');
+
+        return $str === '-0' ? '0' : $str;
     }
 
     protected static function colName(int $colIndex): string

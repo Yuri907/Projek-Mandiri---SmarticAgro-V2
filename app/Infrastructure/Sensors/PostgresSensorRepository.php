@@ -270,13 +270,9 @@ class PostgresSensorRepository implements SensorReadRepository
         $builder = $this->newBaseQuery();
         $this->applyFilters($builder, $range, $query);
 
+        // Exports follow the original dataset layout: oldest record (smallest id) first.
         $pkCol = $this->schemaMap->getPrimaryKey();
-        $receivedAtCol = $this->schemaMap->getColumn('received_at');
-
-        if ($receivedAtCol) {
-            $builder->orderByRaw(sprintf('"%s" DESC NULLS LAST', $receivedAtCol));
-        }
-        $builder->orderByRaw(sprintf('"%s" DESC', $pkCol));
+        $builder->orderByRaw(sprintf('"%s" ASC', $pkCol));
 
         foreach ($builder->cursor() as $row) {
             yield $this->mapRowToDTO($row);

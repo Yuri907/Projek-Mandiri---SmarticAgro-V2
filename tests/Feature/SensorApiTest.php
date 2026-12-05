@@ -174,7 +174,7 @@ class SensorApiTest extends TestCase
     /**
      * T-13: CSV export streaming returns correct UTF-8 BOM, headers, and rows.
      */
-    public function test_csv_export_returns_stream_with_utf8_bom(): void
+    public function test_csv_export_matches_original_dataset_layout(): void
     {
         $response = $this->get('/api/v1/monitoring/exports?range=all&format=csv');
 
@@ -183,15 +183,19 @@ class SensorApiTest extends TestCase
         $this->assertStringContainsString('smartic-agro-all-', (string) $response->headers->get('Content-Disposition'));
 
         $content = $response->streamedContent();
+        $lines = explode("\n", trim($content));
 
-        // Check UTF-8 BOM at start
-        $bom = "\xEF\xBB\xBF";
-        $this->assertStringStartsWith($bom, $content);
+        // First line is exactly the header: no BOM, no extra rows above it
+        $this->assertSame(
+            'id,device_id,sample_id,soil_temperature,soil_moisture,soil_ec,soil_ph,nitrogen,phosphorus,potassium,air_temperature,air_humidity,altitude,latitude,longitude,tanggal,waktu',
+            $lines[0]
+        );
 
-        // Check header column names
-        $this->assertStringContainsString('Waktu Diterima', $content);
-        $this->assertStringContainsString('Device ID', $content);
-        $this->assertStringContainsString('Nitrogen (N)', $content);
+        // Rows are sorted by id ascending
+        $ids = array_map(fn ($line) => str_getcsv($line)[0], array_slice($lines, 1));
+        $sorted = $ids;
+        usort($sorted, 'strnatcmp');
+        $this->assertSame($sorted, $ids);
     }
 
     /**
