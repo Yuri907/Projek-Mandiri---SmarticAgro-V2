@@ -29,7 +29,7 @@ class ExportRowFormatTest extends TestCase
             'latitude' => '-6.12345678',
             'longitude' => '106.87654321',
             // 16:25:49 UTC = 23:25:49 WIB
-            'received_at' => '2026-11-09 16:25:49+00',
+            'received_at' => '2026-11-09 16:25:49.691029+00',
         ]);
     }
 
@@ -38,7 +38,7 @@ class ExportRowFormatTest extends TestCase
         $row = app(ExportService::class)->formatReadingRow($this->sampleReading());
 
         $this->assertSame(
-            '1,smartic_agro_01,1,25.50,60.20,1200,6.50,45,30,120,28.30,65.40,125.50,-6.12345678,106.87654321,2026-11-09,23:25:49',
+            '1,smartic_agro_01,1,25.50,60.20,1200,6.50,45,30,120,28.30,65.40,125.50,-6.12345678,106.87654321,2026-11-09,23:25:49,2026-11-09 23:25:49.691029',
             implode(',', $row)
         );
     }
@@ -61,6 +61,7 @@ class ExportRowFormatTest extends TestCase
         $this->assertSame('', $row[13]);      // latitude missing
         $this->assertSame('', $row[15]);      // tanggal
         $this->assertSame('', $row[16]);      // waktu
+        $this->assertSame('', $row[17]);      // received_at_wib
     }
 
     public function test_excel_row_uses_real_date_and_time_serials(): void

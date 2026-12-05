@@ -187,7 +187,7 @@ class SensorApiTest extends TestCase
 
         // First line is exactly the header: no BOM, no extra rows above it
         $this->assertSame(
-            'id,device_id,sample_id,soil_temperature,soil_moisture,soil_ec,soil_ph,nitrogen,phosphorus,potassium,air_temperature,air_humidity,altitude,latitude,longitude,tanggal,waktu',
+            'id,device_id,sample_id,soil_temperature,soil_moisture,soil_ec,soil_ph,nitrogen,phosphorus,potassium,air_temperature,air_humidity,altitude,latitude,longitude,tanggal,waktu,received_at_wib',
             $lines[0]
         );
 

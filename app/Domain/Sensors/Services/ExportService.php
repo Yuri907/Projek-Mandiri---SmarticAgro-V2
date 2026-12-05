@@ -31,6 +31,7 @@ class ExportService
         'longitude',
         'tanggal',
         'waktu',
+        'received_at_wib',
     ];
 
     /**
@@ -126,6 +127,7 @@ class ExportService
      * For CSV, tanggal/waktu are "YYYY-MM-DD" / "HH:MM:SS" strings.
      * For Excel, tanggal is a whole-day serial and waktu a fraction of a day, so that
      * Excel stores them as real date/time values (styled by XlsxWriter).
+     * received_at_wib is always "YYYY-MM-DD HH:MM:SS.ffffff" text.
      *
      * @return array<int, mixed>
      */
@@ -153,6 +155,10 @@ class ExportService
             $row[] = $local->format('Y-m-d');
             $row[] = $local->format('H:i:s');
         }
+
+        // Full WIB timestamp with microseconds, e.g. "2026-11-09 23:25:49.691029".
+        // Kept as text (also in Excel) so the microseconds are preserved exactly.
+        $row[] = $local === null ? '' : $local->format('Y-m-d H:i:s.u');
 
         return $row;
     }
