@@ -31,6 +31,29 @@
 
   <title>Smartic Agro</title>
   <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#4F8B36">
+  <meta name="mobile-web-app-capable" content="yes">
+
+  <!-- Pasang aplikasi (PWA): dipanggil dari lib/platform/pwa_install_web.dart -->
+  <script>
+    var saDeferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      saDeferredPrompt = e;
+    });
+    window.addEventListener('appinstalled', function () { saDeferredPrompt = null; });
+    function saPwaCanPrompt() { return saDeferredPrompt !== null; }
+    function saPwaStandalone() {
+      return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+    function saPwaPrompt() {
+      if (!saDeferredPrompt) return Promise.resolve('unavailable');
+      var p = saDeferredPrompt;
+      saDeferredPrompt = null;
+      p.prompt();
+      return p.userChoice.then(function (c) { return c.outcome; });
+    }
+  </script>
 </head>
 <body>
   <script src="flutter_bootstrap.js" async></script>

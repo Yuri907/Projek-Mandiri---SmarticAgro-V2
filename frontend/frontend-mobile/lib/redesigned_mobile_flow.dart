@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/prediction_models.dart';
 import 'pages/forgot_password_page.dart';
+import 'platform/pwa_install.dart';
 import 'services/auth_service.dart';
 import 'services/sensor_service.dart';
 import 'ui/smartic_theme.dart';
@@ -460,7 +462,8 @@ class _FlowHomeState extends State<FlowHome> {
   Timer? _timer;
 
   // Status tombol Boot
-  static const _bootTimeout = 25; // detik menunggu ESP32 mengirim data
+  static const _bootTimeout = 5; // detik menunggu ESP32 sebelum dinyatakan gagal
+  static const _bootLateWindow = 20; // detik tambahan: data yang telat tetap ditangkap diam-diam
   _BootPhase _bootPhase = _BootPhase.idle;
   String _bootMessage = '';
   int _bootElapsed = 0;
@@ -576,8 +579,10 @@ class _FlowHomeState extends State<FlowHome> {
     setState(() => _bootPhase = _BootPhase.waiting);
 
     final started = DateTime.now();
+    var late = false; // true setelah 5 detik lewat dan status "gagal" sudah ditampilkan
     while (true) {
-      await Future.delayed(const Duration(seconds: 2));
+      // Cek tiap 1 detik selama 5 detik pertama, lalu lebih jarang saat menunggu data telat.
+      await Future.delayed(Duration(seconds: late ? 2 : 1));
       if (!mounted || run != _bootRun) return;
       final latest = await _sensorService.fetchLatestSensorData();
       if (!mounted || run != _bootRun) return;
@@ -591,30 +596,34 @@ class _FlowHomeState extends State<FlowHome> {
           _bootMessage = check.valid ? '' : '${check.title}. ${check.message}';
         });
         HapticFeedback.mediumImpact();
+        final lateNote = late ? ' (data masuk terlambat)' : '';
         if (check.valid) {
           _pushNotice(
             _BootPhase.success,
-            'Pembacaan data berhasil',
+            'Pembacaan data berhasil$lateNote',
             'Diukur pukul ${fmtTime(readingTime(latest))} · N ${fmt(latest.n)} · P ${fmt(latest.p)} · K ${fmt(latest.k)} · pH ${fmt(latest.pH, 1)}',
           );
         } else {
-          _pushNotice(_BootPhase.invalid, 'Pembacaan data tidak valid', _bootMessage);
+          _pushNotice(_BootPhase.invalid, 'Pembacaan data tidak valid$lateNote', _bootMessage);
         }
         _loadProfileAndHistory();
         return;
       }
 
       final elapsed = DateTime.now().difference(started).inSeconds;
-      if (elapsed >= _bootTimeout) {
+      if (!late && elapsed >= _bootTimeout) {
+        late = true;
         setState(() => _bootPhase = _BootPhase.timeout);
         _pushNotice(
           _BootPhase.timeout,
           'Pembacaan data gagal',
           'Alat tidak merespons dalam $_bootTimeout detik. Pastikan ESP32 menyala dan WiFi "SmarticAgro" aktif.',
         );
+      } else if (late && elapsed >= _bootTimeout + _bootLateWindow) {
         return;
+      } else if (!late) {
+        setState(() => _bootElapsed = elapsed);
       }
-      setState(() => _bootElapsed = elapsed);
     }
   }
 
@@ -709,6 +718,85 @@ class _FlowHomeState extends State<FlowHome> {
     );
   }
 
+  /// Pasang aplikasi: pakai dialog bawaan browser jika tersedia (hanya di HTTPS),
+  /// kalau tidak tampilkan panduan "Tambahkan ke layar utama".
+  Future<void> _installApp() async {
+    if (pwaCanPrompt()) {
+      final outcome = await pwaPrompt();
+      if (!mounted) return;
+      if (outcome == 'accepted') {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Smartic Agro dipasang. Buka dari ikon di layar utama.')),
+        );
+        return;
+      }
+      if (outcome == 'dismissed') return;
+    }
+    if (!mounted) return;
+    _installGuide();
+  }
+
+  void _installGuide() {
+    final android = (
+      Icons.android_rounded,
+      'HP Android (Chrome)',
+      ['Ketuk menu ⋮ di kanan atas Chrome.', 'Pilih "Tambahkan ke layar utama" (Add to Home screen).', 'Ketuk "Tambahkan". Ikon Smartic Agro muncul di layar utama.'],
+    );
+    final ios = (
+      Icons.phone_iphone_rounded,
+      'iPhone (Safari)',
+      ['Ketuk tombol Bagikan (kotak dengan panah ke atas).', 'Pilih "Tambahkan ke Layar Utama" (Add to Home Screen).', 'Ketuk "Tambah".'],
+    );
+    final desktop = (
+      Icons.laptop_rounded,
+      'Laptop (Chrome / Edge)',
+      ['Klik menu ⋮ di kanan atas browser.', 'Pilih "Simpan dan bagikan" → "Buat pintasan…" (Create shortcut).', 'Centang "Buka sebagai jendela", lalu klik "Buat".'],
+    );
+    final guides = switch (defaultTargetPlatform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => [ios, android, desktop],
+      TargetPlatform.android => [android, ios, desktop],
+      _ => [desktop, android, ios],
+    };
+
+    showGlassSheet<void>(
+      context,
+      (c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Pasang Smartic Agro', style: Theme.of(c).textTheme.titleLarge),
+        const SizedBox(height: 6),
+        const Text(
+          'Setelah dipasang, Smartic Agro punya ikon sendiri di layar utama dan terbuka layar penuh seperti aplikasi biasa.',
+          style: TextStyle(color: SA.muted),
+        ),
+        const SizedBox(height: 14),
+        for (final (i, g) in guides.indexed) ...[
+          if (i > 0) const SizedBox(height: 10),
+          Panel(
+            radius: 16,
+            tint: i == 0 ? SA.a(SA.mint, .55) : null,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(g.$1, color: SA.forest, size: 20),
+                const SizedBox(width: 8),
+                Text(g.$2, style: const TextStyle(fontWeight: FontWeight.w700, color: SA.forest)),
+              ]),
+              const SizedBox(height: 8),
+              for (final (n, step) in g.$3.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(width: 20, child: Text('${n + 1}.', style: const TextStyle(fontWeight: FontWeight.w700))),
+                    Expanded(child: Text(step)),
+                  ]),
+                ),
+            ]),
+          ),
+        ],
+      ]),
+    );
+  }
+
   Future<void> _accountSheet() async {
     final logout = await showGlassSheet<bool>(
       context,
@@ -792,6 +880,10 @@ class _FlowHomeState extends State<FlowHome> {
             child: Row(children: [
               const BrandMark(size: 28, tagline: false),
               const Spacer(),
+              if (pwaSupported && !pwaIsStandalone()) ...[
+                _GlassIconButton(tooltip: 'Pasang aplikasi', icon: Icons.install_mobile_rounded, onTap: _installApp),
+                const SizedBox(width: 8),
+              ],
               _GlassIconButton(
                 tooltip: 'Notifikasi',
                 icon: Icons.notifications_none_rounded,
