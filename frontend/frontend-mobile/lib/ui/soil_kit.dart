@@ -212,16 +212,24 @@ double _cropScore(_CropProfile c, SensorData d) {
   return s.roundToDouble();
 }
 
-/// Rekomendasi: Tomat selalu utama, ditambah 2 alternatif yang skornya paling
-/// mendekati tomat. Persentase = seberapa dekat kondisi tanah dengan rentang
-/// ideal tiap tanaman (bukan probabilitas model).
+/// Rekomendasi: Tomat + 2 alternatif yang skornya paling mendekati tomat,
+/// lalu diurutkan dari persentase tertinggi — yang tertinggi jadi pilihan
+/// utama (Tomat menang bila seri). Persentase = seberapa dekat kondisi tanah
+/// dengan rentang ideal tiap tanaman (bukan probabilitas model).
 PredictionResult recommendTomatoFirst(SensorData d) {
   final t = _cropScore(_tomato, d);
   final tomato = CropRecommendation(crop: _tomato.name, probability: t);
   final alts = [for (final c in _alternatives) CropRecommendation(crop: c.name, probability: _cropScore(c, d))]
     ..sort((a, b) => (a.probability - t).abs().compareTo((b.probability - t).abs()));
-  final picked = alts.take(2).toList()..sort((a, b) => b.probability.compareTo(a.probability));
-  return PredictionResult(crop: tomato.crop, confidence: t, topCrops: [tomato, ...picked]);
+  final ranked = [tomato, ...alts.take(2)]
+    ..sort((a, b) {
+      final byScore = b.probability.compareTo(a.probability);
+      if (byScore != 0) return byScore;
+      if (a.crop == _tomato.name) return -1;
+      if (b.crop == _tomato.name) return 1;
+      return 0;
+    });
+  return PredictionResult(crop: ranked.first.crop, confidence: ranked.first.probability, topCrops: ranked);
 }
 
 /// Probabilitas model → label "Indeks Kesesuaian Lahan".
