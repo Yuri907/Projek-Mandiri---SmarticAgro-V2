@@ -111,20 +111,41 @@ class DataCheck {
   const DataCheck(this.valid, this.title, this.message);
 }
 
-DataCheck checkValues({required double n, required double p, required double k, required double ph, required double ec}) {
+/// Aturan spesifikasi: jika ada SATU saja parameter bernilai 0, aplikasi
+/// tidak boleh memberi rekomendasi (firmware hanya menahan payload bila >4 nol).
+DataCheck checkValues({
+  required double n,
+  required double p,
+  required double k,
+  required double temp,
+  required double moist,
+  required double ph,
+  required double ec,
+}) {
+  final zero = <String>[
+    if (n == 0) 'Nitrogen',
+    if (p == 0) 'Fosfor',
+    if (k == 0) 'Kalium',
+    if (temp == 0) 'Suhu tanah',
+    if (moist == 0) 'Kelembapan',
+    if (ph == 0) 'pH',
+    if (ec == 0) 'EC',
+  ];
+  if (zero.isNotEmpty) {
+    final names = zero.length == 1
+        ? zero.first
+        : '${zero.sublist(0, zero.length - 1).join(', ')} dan ${zero.last}';
+    return DataCheck(false, 'Tidak bisa direkomendasikan',
+        '$names bernilai 0. Pastikan probe tertancap tegak lurus di tanah, lalu tunggu pembacaan berikutnya.');
+  }
   if (ph < 3 || ph > 9) {
     return const DataCheck(false, 'pH di luar jangkauan sensor', 'Sensor hanya akurat pada pH 3–9. Bersihkan probe lalu ukur ulang.');
-  }
-  if (n == 0 && p == 0 && k == 0) {
-    return const DataCheck(false, 'N, P, K terbaca 0', 'Biasanya karena probe kurang menempel. Tancapkan tegak lurus, hindari batu, lalu ukur ulang.');
-  }
-  if (ec == 0) {
-    return const DataCheck(false, 'EC terbaca 0', 'Tanah mungkin terlalu kering atau probe kurang dalam. Ukur ulang di titik yang sama.');
   }
   return const DataCheck(true, 'Data tervalidasi', 'Semua parameter berada dalam rentang wajar sensor.');
 }
 
-DataCheck checkReading(SensorData d) => checkValues(n: d.n, p: d.p, k: d.k, ph: d.pH, ec: d.ec);
+DataCheck checkReading(SensorData d) =>
+    checkValues(n: d.n, p: d.p, k: d.k, temp: d.temperature, moist: d.humidity, ph: d.pH, ec: d.ec);
 
 /// Probabilitas model → label "Indeks Kesesuaian Lahan".
 /// Ambang 60 / 35 adalah awal; sesuaikan setelah kalibrasi probabilitas.

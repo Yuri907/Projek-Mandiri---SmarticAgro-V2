@@ -10,6 +10,16 @@ external bool _standalone();
 @JS('saPwaPrompt')
 external JSPromise<JSString> _prompt();
 
+@JS('saOpenUrl')
+external void _openUrl(String url);
+
+/// Buka alamat di tab ini (dipakai untuk mengunduh APK).
+void pwaOpenUrl(String url) {
+  try {
+    _openUrl(url);
+  } catch (_) {}
+}
+
 /// Apakah tombol "Pasang aplikasi" relevan di platform ini.
 bool get pwaSupported => true;
 

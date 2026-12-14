@@ -20,6 +20,17 @@ class PredictionController {
                 });
             }
 
+            // Spesifikasi: jika ada parameter bernilai 0, sistem tidak boleh merekomendasikan.
+            const zeroFields = requiredFields.filter(field => parseFloat(req.body[field]) === 0);
+            if (zeroFields.length > 0) {
+                return res.status(400).json({
+                    status: 'error',
+                    code: 'ZERO_VALUE',
+                    zero_fields: zeroFields,
+                    message: `Tidak bisa direkomendasikan: ${zeroFields.join(', ')} bernilai 0`
+                });
+            }
+
             // Prepare input data
             const inputData = {
                 N: parseFloat(N),

@@ -20,6 +20,7 @@ class MqttService {
             timestamp: Date.now() / 1000,
             status_mqtt: 'INITIALIZING'
         };
+        this.lastLiveCommand = 0;
     }
 
     getTimestamp() {
@@ -37,6 +38,9 @@ class MqttService {
         });
 
         this.setupEventHandlers();
+
+        // App yang sedang terbuka meminta ESP32 masuk mode live
+        websocketService.setLiveRequestHandler(() => this.requestLiveMode());
     }
 
     setupEventHandlers() {
@@ -49,6 +53,14 @@ class MqttService {
                     console.log(`${this.getTimestamp()} [ERROR] MQTT: Gagal subscribe ke topic: ${err.message}`);
                 } else {
                     console.log(`${this.getTimestamp()} [INFO] MQTT: Berhasil subscribe ke ${mqttConfig.topic}`);
+                }
+            });
+
+            this.client.subscribe(mqttConfig.liveTopic, { qos: 0 }, (err) => {
+                if (err) {
+                    console.log(`${this.getTimestamp()} [ERROR] MQTT: Gagal subscribe ke topic live: ${err.message}`);
+                } else {
+                    console.log(`${this.getTimestamp()} [INFO] MQTT: Berhasil subscribe ke ${mqttConfig.liveTopic}`);
                 }
             });
         });
@@ -69,8 +81,43 @@ class MqttService {
         });
 
         this.client.on('message', (topic, message) => {
+            if (topic === mqttConfig.liveTopic) {
+                this.handleLiveMessage(message);
+                return;
+            }
+            // Firmware Mode Monitoring mengirim tiap 5 detik ke topic utama:
+            // teruskan juga ke aplikasi sebagai data LIVE (tanpa menunggu DB).
+            if (topic === mqttConfig.topic) this.handleLiveMessage(message);
             this.handleMessage(message);
         });
+    }
+
+    /**
+     * Data live dari ESP32 (tiap 2-10 detik): langsung diteruskan ke app,
+     * tidak disimpan dan tidak mengubah latestSensorData. Sengaja tanpa log
+     * per pesan agar log tidak penuh.
+     */
+    handleLiveMessage(message) {
+        try {
+            const data = JSON.parse(message.toString());
+            websocketService.broadcastLiveData(data);
+        } catch (err) {
+            console.log(`${this.getTimestamp()} [ERROR] MQTT: Data live bukan JSON valid`);
+        }
+    }
+
+    /**
+     * Minta ESP32 membaca sensor tiap 2 detik (mode live). ESP32 kembali ke
+     * 10 detik sendiri jika 60 detik tidak ada permintaan baru. Dibatasi
+     * maksimal sekali per 10 detik, berapa pun jumlah app yang terbuka.
+     */
+    requestLiveMode() {
+        if (!this.client || !this.client.connected) return;
+        const now = Date.now();
+        if (now - this.lastLiveCommand < 10000) return;
+        this.lastLiveCommand = now;
+        const payload = JSON.stringify({ command: 'live', requested_at: new Date(now).toISOString() });
+        this.client.publish(mqttConfig.commandTopic, payload, { qos: 0, retain: false });
     }
 
     handleMessage(message) {

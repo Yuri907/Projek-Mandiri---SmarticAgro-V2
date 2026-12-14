@@ -9,6 +9,7 @@ import 'models/prediction_models.dart';
 import 'pages/forgot_password_page.dart';
 import 'platform/pwa_install.dart';
 import 'services/auth_service.dart';
+import 'services/live_sensor_service.dart';
 import 'services/sensor_service.dart';
 import 'ui/smartic_theme.dart';
 import 'ui/soil_kit.dart';
@@ -419,12 +420,12 @@ class _FlowRegisterState extends State<FlowRegister> {
 // HOME SHELL (Home + Riwayat)
 // ═════════════════════════════════════════════════════════════════════════════
 
-/// Tahap tombol Boot: kirim perintah → tunggu data baru → hasil.
-enum _BootPhase { idle, sending, waiting, success, invalid, timeout, failed }
+/// Jenis notifikasi hasil pembacaan.
+enum _NoticeKind { success, invalid }
 
 /// Satu notifikasi hasil pembacaan (disimpan di panel Notifikasi).
 class _Notice {
-  final _BootPhase kind;
+  final _NoticeKind kind;
   final String title;
   final String body;
   final DateTime time;
@@ -432,11 +433,9 @@ class _Notice {
 }
 
 /// Warna & ikon notifikasi per hasil.
-(Color, IconData) _noticeStyle(_BootPhase kind) => switch (kind) {
-      _BootPhase.success => (SA.ok, Icons.check_circle_rounded),
-      _BootPhase.invalid => (SA.warn, Icons.warning_amber_rounded),
-      _BootPhase.timeout => (SA.bad, Icons.portable_wifi_off_rounded),
-      _ => (SA.bad, Icons.error_outline_rounded),
+(Color, IconData) _noticeStyle(_NoticeKind kind) => switch (kind) {
+      _NoticeKind.success => (SA.ok, Icons.check_circle_rounded),
+      _NoticeKind.invalid => (SA.warn, Icons.warning_amber_rounded),
     };
 
 class FlowHome extends StatefulWidget {
@@ -451,6 +450,7 @@ class _FlowHomeState extends State<FlowHome> {
   final _predictionService = PredictionService();
 
   String _user = 'Pengguna';
+  String _role = 'petani';
   int _tab = 0;
   List<Map<String, dynamic>> _records = [];
   bool _recordsLoading = true;
@@ -461,21 +461,24 @@ class _FlowHomeState extends State<FlowHome> {
   bool _predicting = false;
   Timer? _timer;
 
-  // Status tombol Boot
-  static const _bootTimeout = 5; // detik menunggu ESP32 sebelum dinyatakan gagal
-  static const _bootLateWindow = 20; // detik tambahan: data yang telat tetap ditangkap diam-diam
-  _BootPhase _bootPhase = _BootPhase.idle;
-  String _bootMessage = '';
-  int _bootElapsed = 0;
-  SensorData? _bootData;
-  int _bootRun = 0; // menghentikan penantian lama jika tombol ditekan ulang / halaman ditutup
-
   // Notifikasi hasil pembacaan (terbaru di atas)
   final List<_Notice> _notices = [];
   int _unread = 0;
 
+  // Data real-time dari ESP32 (WebSocket). Tidak disimpan; data tersimpan tetap _sensor.
+  final _liveService = LiveSensorService();
+  StreamSubscription<LiveReading>? _liveSub;
+  StreamSubscription<bool>? _liveConnSub;
+  LiveReading? _live;
+  bool _liveConnected = false;
+  bool? _liveValid; // validitas data live sebelumnya, untuk notifikasi saat berubah
+
+  /// Data live dianggap masih berjalan jika datang < 25 detik lalu
+  /// (firmware Mode Monitoring mengirim otomatis tiap 5 detik).
+  bool get _liveFresh => _live != null && DateTime.now().difference(_live!.receivedAt) < const Duration(seconds: 25);
+
   /// Simpan notifikasi + tampilkan alert singkat di bawah layar.
-  void _pushNotice(_BootPhase kind, String title, String body) {
+  void _pushNotice(_NoticeKind kind, String title, String body) {
     setState(() {
       _notices.insert(0, _Notice(kind, title, body, DateTime.now()));
       if (_notices.length > 20) _notices.removeLast();
@@ -501,20 +504,38 @@ class _FlowHomeState extends State<FlowHome> {
       ));
   }
 
-  bool get _booting => _bootPhase == _BootPhase.sending || _bootPhase == _BootPhase.waiting;
-
   @override
   void initState() {
     super.initState();
     _loadProfileAndHistory();
     _refreshSensor();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _refreshSensor());
+    _liveSub = _liveService.readings.listen((r) {
+      if (!mounted) return;
+      setState(() => _live = r);
+      // Beri tahu hanya saat status berubah (tidak tiap 5 detik).
+      final check = checkReading(r.data);
+      if (_liveValid != null && _liveValid != check.valid) {
+        if (check.valid) {
+          _pushNotice(_NoticeKind.success, 'Data sensor kembali normal', 'Rekomendasi tanaman bisa dianalisis lagi.');
+        } else {
+          _pushNotice(_NoticeKind.invalid, check.title, check.message);
+        }
+      }
+      _liveValid = check.valid;
+    });
+    _liveConnSub = _liveService.connection.listen((c) {
+      if (mounted) setState(() => _liveConnected = c);
+    });
+    _liveService.start();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _bootRun++;
+    _liveSub?.cancel();
+    _liveConnSub?.cancel();
+    _liveService.dispose();
     super.dispose();
   }
 
@@ -531,6 +552,7 @@ class _FlowHomeState extends State<FlowHome> {
       final data = profile['data'];
       final name = data is Map ? (data['username'] ?? data['name']) : null;
       if (profile['success'] == true && name != null && '$name'.trim().isNotEmpty) _user = '$name'.trim();
+      _role = profile['success'] == true && data is Map && data['role'] == 'admin' ? 'admin' : 'petani';
       _records = parsed;
       _recordsLoading = false;
     });
@@ -547,94 +569,9 @@ class _FlowHomeState extends State<FlowHome> {
     });
   }
 
-  /// Boot: kirim perintah ke ESP32, lalu tunggu sampai data BARU benar-benar
-  /// masuk ke server (bukan sekadar perintah terkirim).
-  Future<void> _requestSensorSample() async {
-    if (_booting) return;
-    final run = ++_bootRun;
-    HapticFeedback.selectionClick();
-    setState(() {
-      _bootPhase = _BootPhase.sending;
-      _bootMessage = '';
-      _bootElapsed = 0;
-      _bootData = null;
-    });
-
-    // Patokan: waktu data terakhir SEBELUM perintah dikirim.
-    final before = await _sensorService.fetchLatestSensorData();
-    final baseline = before?.timestamp ?? _sensor?.timestamp ?? 0;
-
-    try {
-      await _sensorService.requestSensorSample();
-    } catch (e) {
-      if (!mounted || run != _bootRun) return;
-      setState(() {
-        _bootPhase = _BootPhase.failed;
-        _bootMessage = e.toString().replaceFirst('Exception: ', '');
-      });
-      _pushNotice(_BootPhase.failed, 'Pembacaan data gagal', 'Perintah tidak terkirim: $_bootMessage');
-      return;
-    }
-    if (!mounted || run != _bootRun) return;
-    setState(() => _bootPhase = _BootPhase.waiting);
-
-    final started = DateTime.now();
-    var late = false; // true setelah 5 detik lewat dan status "gagal" sudah ditampilkan
-    while (true) {
-      // Cek tiap 1 detik selama 5 detik pertama, lalu lebih jarang saat menunggu data telat.
-      await Future.delayed(Duration(seconds: late ? 2 : 1));
-      if (!mounted || run != _bootRun) return;
-      final latest = await _sensorService.fetchLatestSensorData();
-      if (!mounted || run != _bootRun) return;
-
-      if (latest != null && latest.timestamp > baseline) {
-        final check = checkReading(latest);
-        setState(() {
-          _sensor = latest;
-          _bootData = latest;
-          _bootPhase = check.valid ? _BootPhase.success : _BootPhase.invalid;
-          _bootMessage = check.valid ? '' : '${check.title}. ${check.message}';
-        });
-        HapticFeedback.mediumImpact();
-        final lateNote = late ? ' (data masuk terlambat)' : '';
-        if (check.valid) {
-          _pushNotice(
-            _BootPhase.success,
-            'Pembacaan data berhasil$lateNote',
-            'Diukur pukul ${fmtTime(readingTime(latest))} · N ${fmt(latest.n)} · P ${fmt(latest.p)} · K ${fmt(latest.k)} · pH ${fmt(latest.pH, 1)}',
-          );
-        } else {
-          _pushNotice(_BootPhase.invalid, 'Pembacaan data tidak valid$lateNote', _bootMessage);
-        }
-        _loadProfileAndHistory();
-        return;
-      }
-
-      final elapsed = DateTime.now().difference(started).inSeconds;
-      if (!late && elapsed >= _bootTimeout) {
-        late = true;
-        setState(() => _bootPhase = _BootPhase.timeout);
-        _pushNotice(
-          _BootPhase.timeout,
-          'Pembacaan data gagal',
-          'Alat tidak merespons dalam $_bootTimeout detik. Pastikan ESP32 menyala dan WiFi "SmarticAgro" aktif.',
-        );
-      } else if (late && elapsed >= _bootTimeout + _bootLateWindow) {
-        return;
-      } else if (!late) {
-        setState(() => _bootElapsed = elapsed);
-      }
-    }
-  }
-
-  String get _bootButtonLabel => switch (_bootPhase) {
-        _BootPhase.sending => 'Mengirim perintah ke alat…',
-        _BootPhase.waiting => 'Menunggu data dari alat… ${_bootElapsed}s',
-        _ => 'Boot · Ambil Data Sensor',
-      };
-
   Future<void> _analyze() async {
-    final s = _sensor;
+    // Analisis memakai angka yang sedang tampil: data live jika mengalir dan sensor terbaca.
+    final s = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
     if (s == null) return;
     setState(() => _predicting = true);
     final result = await _predictionService.predict({
@@ -700,7 +637,7 @@ class _FlowHomeState extends State<FlowHome> {
             Expanded(
               child: Text(check == null || check.valid
                   ? 'Tidak ada peringatan. Pembacaan sensor terakhir dalam rentang wajar.'
-                  : 'Belum ada notifikasi pembacaan. Tekan tombol Boot untuk mengambil data.'),
+                  : 'Belum ada notifikasi. Data alat masuk otomatis tiap 5 detik.'),
             ),
           ])
         else
@@ -737,6 +674,9 @@ class _FlowHomeState extends State<FlowHome> {
     _installGuide();
   }
 
+  /// Relatif terhadap base href (/app/), jadi menjadi http://43.173.30.155/app/smartic-agro.apk.
+  static const _apkUrl = 'smartic-agro.apk';
+
   void _installGuide() {
     final android = (
       Icons.android_rounded,
@@ -758,10 +698,13 @@ class _FlowHomeState extends State<FlowHome> {
       TargetPlatform.android => [android, ios, desktop],
       _ => [desktop, android, ios],
     };
+    // APK hanya bisa dipasang di Android; iPhone tetap lewat "Tambahkan ke Layar Utama".
+    final showApk = defaultTargetPlatform != TargetPlatform.iOS;
 
     showGlassSheet<void>(
       context,
-      (c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      (c) => SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Pasang Smartic Agro', style: Theme.of(c).textTheme.titleLarge),
         const SizedBox(height: 6),
         const Text(
@@ -769,6 +712,34 @@ class _FlowHomeState extends State<FlowHome> {
           style: TextStyle(color: SA.muted),
         ),
         const SizedBox(height: 14),
+        if (showApk) ...[
+          Panel(
+            dark: true,
+            radius: 16,
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+            onTap: () => pwaOpenUrl(_apkUrl),
+            child: const Row(children: [
+              Icon(Icons.download_rounded, color: Colors.white),
+              SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Download aplikasi Android (APK)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  SizedBox(height: 2),
+                  Text('Aplikasi asli untuk HP Android', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                ]),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Setelah terunduh, buka file smartic-agro.apk lalu ketuk "Instal". Jika diminta, izinkan Chrome '
+            'memasang aplikasi dari sumber tidak dikenal (Install unknown apps).',
+            style: TextStyle(color: SA.muted, fontSize: 13),
+          ),
+          const SizedBox(height: 16),
+          const Text('Atau tambahkan ke layar utama:', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+        ],
         for (final (i, g) in guides.indexed) ...[
           if (i > 0) const SizedBox(height: 10),
           Panel(
@@ -793,7 +764,8 @@ class _FlowHomeState extends State<FlowHome> {
             ]),
           ),
         ],
-      ]),
+        ]),
+      ),
     );
   }
 
@@ -811,7 +783,7 @@ class _FlowHomeState extends State<FlowHome> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(_user, style: Theme.of(c).textTheme.titleLarge),
-              const Text('Akun Smartic Agro', style: TextStyle(color: SA.muted)),
+              Text(_role == 'admin' ? 'Admin · melihat histori semua akun' : 'Petani · histori akun pribadi', style: const TextStyle(color: SA.muted)),
             ]),
           ),
         ]),
@@ -866,8 +838,13 @@ class _FlowHomeState extends State<FlowHome> {
   // ── Home ──────────────────────────────────────────────────────────────────
 
   Widget _home() {
-    final s = _sensor;
+    // Tampilkan data live jika sedang mengalir; kalau tidak, data tersimpan terakhir.
+    final streaming = _liveFresh;
+    final s = streaming ? _live!.data : _sensor;
     final check = s == null ? null : checkReading(s);
+    final liveState = streaming
+        ? (_live!.sensorsOk ? _LiveState.live : _LiveState.sensorError)
+        : (_liveConnected ? _LiveState.waiting : _LiveState.offline);
     return RefreshIndicator(
       onRefresh: () async {
         await _refreshSensor();
@@ -909,49 +886,18 @@ class _FlowHomeState extends State<FlowHome> {
               Text(_user, style: Theme.of(context).textTheme.headlineSmall),
             ]),
           ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: _booting ? null : _requestSensorSample,
-              style: FilledButton.styleFrom(
-                backgroundColor: SA.forest,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 18),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-              ),
-              icon: _booting
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.sensors_rounded),
-              label: Text(_bootButtonLabel, style: const TextStyle(fontWeight: FontWeight.w700)),
-            ),
-          ),
-          // Indikator hasil Boot (berhasil / tidak valid / gagal)
-          AnimatedSize(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOut,
-            child: _bootPhase == _BootPhase.idle
-                ? const SizedBox(width: double.infinity)
-                : Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: _BootStatusCard(
-                      phase: _bootPhase,
-                      message: _bootMessage,
-                      data: _bootData,
-                      elapsed: _bootElapsed,
-                      timeout: _bootTimeout,
-                      onRetry: _requestSensorSample,
-                      onClose: () => setState(() => _bootPhase = _BootPhase.idle),
-                    ),
-                  ),
-          ),
+          // Tombol Boot dihapus: firmware "Mode Monitoring" mengirim data otomatis
+          // tiap 5 detik, jadi tidak ada perintah ambil-sampel dari aplikasi.
           const SizedBox(height: 16),
           if (s == null && _loading)
             const _LoadingCard()
           else if (s == null)
             FadeSlideIn(child: _EmptySensorCard(onRetry: _refreshSensor))
           else ...[
-            FadeSlideIn(delay: const Duration(milliseconds: 120), child: _FieldCard(data: s, live: !_loading, onTap: () => _openDetail(s))),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 120),
+              child: _FieldCard(data: s, live: !_loading, liveState: liveState, onTap: () => _openDetail(s)),
+            ),
             const SizedBox(height: 22),
             FadeSlideIn(
               delay: const Duration(milliseconds: 180),
@@ -1045,128 +991,6 @@ class _NoticeTile extends StatelessWidget {
             Text(notice.body, style: const TextStyle(fontSize: 13, height: 1.35)),
           ]),
         ),
-      ]),
-    );
-  }
-}
-
-/// Kartu indikator hasil tombol Boot.
-class _BootStatusCard extends StatelessWidget {
-  final _BootPhase phase;
-  final String message;
-  final SensorData? data;
-  final int elapsed;
-  final int timeout;
-  final VoidCallback onRetry;
-  final VoidCallback onClose;
-
-  const _BootStatusCard({
-    required this.phase,
-    required this.message,
-    required this.data,
-    required this.elapsed,
-    required this.timeout,
-    required this.onRetry,
-    required this.onClose,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final waiting = phase == _BootPhase.sending || phase == _BootPhase.waiting;
-    final d = data;
-
-    final (Color tint, Color color, IconData icon, String title, String body) = switch (phase) {
-      _BootPhase.success => (
-          SA.mint,
-          SA.ok,
-          Icons.check_circle_rounded,
-          'Berhasil! Data baru masuk',
-          d == null
-              ? 'Data tanah terbaru sudah tersimpan.'
-              : 'Diukur pukul ${fmtTime(readingTime(d))} · N ${fmt(d.n)} · P ${fmt(d.p)} · K ${fmt(d.k)} · pH ${fmt(d.pH, 1)}',
-        ),
-      _BootPhase.invalid => (
-          const Color(0xFFFBF0D2),
-          SA.warn,
-          Icons.warning_amber_rounded,
-          'Data masuk, tapi tidak valid',
-          message.isEmpty ? 'Periksa posisi probe, lalu ukur ulang.' : message,
-        ),
-      _BootPhase.timeout => (
-          const Color(0xFFFCEAE6),
-          SA.bad,
-          Icons.portable_wifi_off_rounded,
-          'Alat tidak merespons',
-          'Tidak ada data baru dalam $timeout detik. Pastikan ESP32 menyala dan WiFi "SmarticAgro" aktif, lalu coba lagi.',
-        ),
-      _BootPhase.failed => (
-          const Color(0xFFFCEAE6),
-          SA.bad,
-          Icons.error_outline_rounded,
-          'Perintah gagal dikirim',
-          message.isEmpty ? 'Server tidak dapat dihubungi.' : message,
-        ),
-      _ => (
-          SA.mint,
-          SA.forest,
-          Icons.sensors_rounded,
-          phase == _BootPhase.sending ? 'Mengirim perintah…' : 'Perintah terkirim, menunggu alat…',
-          'ESP32 sedang mengukur tanah. Biasanya hanya beberapa detik.',
-        ),
-    };
-
-    return Panel(
-      tint: tint,
-      radius: 18,
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: waiting
-                ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: color))
-                : Icon(icon, color: color, size: 22),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: color, fontSize: 15)),
-              const SizedBox(height: 2),
-              Text(body, style: const TextStyle(color: SA.ink, fontSize: 13, height: 1.35)),
-            ]),
-          ),
-          if (!waiting)
-            IconButton(
-              tooltip: 'Tutup',
-              visualDensity: VisualDensity.compact,
-              onPressed: onClose,
-              icon: const Icon(Icons.close_rounded, size: 18, color: SA.muted),
-            ),
-        ]),
-        if (waiting) ...[
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                value: phase == _BootPhase.sending ? null : (elapsed / timeout).clamp(0.0, 1.0),
-                minHeight: 5,
-                color: SA.forest,
-                backgroundColor: SA.a(Colors.white, .6),
-              ),
-            ),
-          ),
-        ],
-        if (phase == _BootPhase.invalid || phase == _BootPhase.timeout || phase == _BootPhase.failed)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('Coba lagi'),
-            ),
-          ),
       ]),
     );
   }
@@ -1266,16 +1090,62 @@ class _GlassIconButton extends StatelessWidget {
 }
 
 /// Kartu lahan hijau (wireframe "Lahan 1") — lokasi, waktu, status.
+/// Status aliran data real-time dari ESP32.
+enum _LiveState { live, sensorError, waiting, offline }
+
+/// Titik berkedip + label untuk status data live.
+class _LivePill extends StatefulWidget {
+  final _LiveState state;
+  const _LivePill({required this.state});
+
+  @override
+  State<_LivePill> createState() => _LivePillState();
+}
+
+class _LivePillState extends State<_LivePill> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color, bg, blink) = switch (widget.state) {
+      _LiveState.live => ('LIVE', Colors.white, const Color(0xFFD9483B), true),
+      _LiveState.sensorError => ('Sensor tidak terbaca', SA.bad, const Color(0xFFFCEAE6), false),
+      _LiveState.waiting => ('Menunggu alat…', Colors.white, SA.a(Colors.white, .14), true),
+      _LiveState.offline => ('Alat offline · data tersimpan', Colors.white, SA.a(Colors.white, .14), false),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(99)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        FadeTransition(
+          opacity: blink ? Tween(begin: .25, end: 1.0).animate(_pulse) : const AlwaysStoppedAnimation(1.0),
+          child: Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .3)),
+      ]),
+    );
+  }
+}
+
 class _FieldCard extends StatelessWidget {
   final SensorData data;
   final bool live;
+  final _LiveState liveState;
   final VoidCallback onTap;
-  const _FieldCard({required this.data, required this.live, required this.onTap});
+  const _FieldCard({required this.data, required this.live, required this.liveState, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final t = readingTime(data);
     final check = checkReading(data);
+    final streaming = liveState == _LiveState.live || liveState == _LiveState.sensorError;
     return Panel(
       dark: true,
       radius: 24,
@@ -1296,7 +1166,10 @@ class _FieldCard extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text('Titik ukur terakhir', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16)),
+                      Text(
+                        streaming ? 'Pembacaan langsung' : 'Titik ukur terakhir',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
+                      ),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
@@ -1310,9 +1183,12 @@ class _FieldCard extends StatelessWidget {
                   Icon(Icons.chevron_right_rounded, color: SA.a(Colors.white, .8)),
                 ]),
                 const SizedBox(height: 14),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  StatusPill(label: fmtDate(t), color: Colors.white, icon: Icons.calendar_today_rounded, background: SA.a(Colors.white, .14)),
-                  StatusPill(label: fmtTime(t), color: Colors.white, icon: Icons.schedule_rounded, background: SA.a(Colors.white, .14)),
+                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  _LivePill(state: liveState),
+                  if (!streaming) ...[
+                    StatusPill(label: fmtDate(t), color: Colors.white, icon: Icons.calendar_today_rounded, background: SA.a(Colors.white, .14)),
+                    StatusPill(label: fmtTime(t), color: Colors.white, icon: Icons.schedule_rounded, background: SA.a(Colors.white, .14)),
+                  ],
                   StatusPill(
                     label: !check.valid ? 'Perlu ukur ulang' : (live ? 'Terdeteksi' : 'Memuat…'),
                     color: check.valid ? SA.forest : SA.bad,
@@ -1708,7 +1584,7 @@ class _HistoryViewState extends State<_HistoryView> {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final items = <(DateTime, SensorData)>[];
+    final items = <(DateTime, SensorData, String)>[];
     for (final x in widget.records) {
       final t = DateTime.tryParse('${x['created_at'] ?? ''}')?.toLocal();
       if (t == null) continue;
@@ -1716,7 +1592,12 @@ class _HistoryViewState extends State<_HistoryView> {
       if (_range == _Range.week && t.isBefore(today.subtract(const Duration(days: 6)))) continue;
       final d = _toSensor(x, t);
       if (_validOnly && !checkReading(d).valid) continue;
-      items.add((t, d));
+      final source = x['source'] == 'device'
+          ? 'Data ESP32 · ${x['device_id'] ?? 'Sensor'}'
+          : x['account_username'] != null
+              ? 'Akun · ${x['account_username']}'
+              : 'Histori akun';
+      items.add((t, d, source));
     }
     items.sort((a, b) => b.$1.compareTo(a.$1));
 
@@ -1775,7 +1656,7 @@ class _HistoryViewState extends State<_HistoryView> {
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => FadeSlideIn(
                         delay: Duration(milliseconds: math.min(i, 8) * 50),
-                        child: _HistoryTile(time: items[i].$1, data: items[i].$2, onTap: () => widget.onOpen(items[i].$2)),
+                        child: _HistoryTile(time: items[i].$1, data: items[i].$2, source: items[i].$3, onTap: () => widget.onOpen(items[i].$2)),
                       ),
                     ),
         ),
@@ -1806,8 +1687,9 @@ class _HistoryViewState extends State<_HistoryView> {
 class _HistoryTile extends StatelessWidget {
   final DateTime time;
   final SensorData data;
+  final String source;
   final VoidCallback onTap;
-  const _HistoryTile({required this.time, required this.data, required this.onTap});
+  const _HistoryTile({required this.time, required this.data, required this.source, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1837,6 +1719,8 @@ class _HistoryTile extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
+            const SizedBox(height: 3),
+            Text(source, style: const TextStyle(fontSize: 10.5, color: SA.forest, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
           ]),
         ),
         const Icon(Icons.chevron_right_rounded, color: SA.muted),

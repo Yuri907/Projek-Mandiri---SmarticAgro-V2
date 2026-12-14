@@ -5,6 +5,8 @@ module.exports = {
     port: parseInt(process.env.MQTT_PORT, 10) || 1883,
     topic: process.env.MQTT_TOPIC || 'smarticagro/v2/sensor',
     commandTopic: process.env.MQTT_COMMAND_TOPIC || 'smarticagro/v2/command',
+    // Data real-time dari ESP32 (tidak disimpan ke DB), diteruskan ke app lewat WebSocket
+    liveTopic: process.env.MQTT_LIVE_TOPIC || 'smarticagro/live/sensor',
     recommendationTopic: process.env.MQTT_RECOMMENDATION_TOPIC || 'smartfarming/recommendation',
     clientId: process.env.MQTT_CLIENT_ID || `smartic-app-${require('os').hostname()}`,
     options: {

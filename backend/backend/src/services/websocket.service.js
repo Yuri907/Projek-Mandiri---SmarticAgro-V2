@@ -4,6 +4,12 @@ class WebSocketService {
     constructor() {
         this.io = null;
         this.connectedClients = new Set();
+        this.liveRequestHandler = null;
+    }
+
+    /** Dipasang oleh mqtt.service: dipanggil saat app meminta mode live. */
+    setLiveRequestHandler(handler) {
+        this.liveRequestHandler = handler;
     }
 
     getTimestamp() {
@@ -44,6 +50,11 @@ class WebSocketService {
                 socket.emit('pong');
             });
 
+            // App sedang menampilkan data live: minta ESP32 membaca lebih sering
+            socket.on('live:start', () => {
+                if (this.liveRequestHandler) this.liveRequestHandler();
+            });
+
             // Send welcome message with current connection count
             socket.emit('welcome', {
                 message: 'Connected to sensor data stream',
@@ -75,6 +86,18 @@ class WebSocketService {
         });
 
         console.log(`${this.getTimestamp()} [DEBUG] WebSocket: Broadcasted sensor data to ${this.connectedClients.size} clients`);
+    }
+
+    /**
+     * Teruskan data live ESP32 ke semua app yang terhubung (event 'sensor-live').
+     * @param {Object} data - payload dari topik smarticagro/live/sensor
+     */
+    broadcastLiveData(data) {
+        if (!this.io || this.connectedClients.size === 0) return;
+        this.io.emit('sensor-live', {
+            received_at: new Date().toISOString(),
+            data: data
+        });
     }
 
     /**

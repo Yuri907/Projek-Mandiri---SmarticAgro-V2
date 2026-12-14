@@ -32,6 +32,16 @@ V=$(date +%Y%m%d%H%M%S)
   grep -q "flutter_bootstrap.$V.js" index.html || { echo "Gagal mengganti flutter_bootstrap.js"; exit 1; }
 )
 
+# Sertakan APK (dari "flutter build apk --release") untuk tombol Download aplikasi.
+# Folder app/ di server diganti utuh, jadi APK harus ikut di setiap deploy.
+APK=build/app/outputs/flutter-apk/app-release.apk
+if [ -f "$APK" ]; then
+  cp "$APK" build/web/smartic-agro.apk
+  echo "APK disertakan: $(date -r "$APK" '+%Y-%m-%d %H:%M') ($(du -h "$APK" | cut -f1))"
+else
+  echo "PERINGATAN: $APK belum ada; tombol Download APK akan 404. Jalankan: flutter build apk --release"
+fi
+
 tar -czf build/web.tgz -C build/web .
 scp -i "$KEY" -q build/web.tgz "$HOST:/tmp/smartic-web.tgz"
 # Ekstrak ke folder baru dulu, baru ditukar, supaya situs tidak sempat rusak.

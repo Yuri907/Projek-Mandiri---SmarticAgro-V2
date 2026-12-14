@@ -46,6 +46,7 @@
     function saPwaStandalone() {
       return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     }
+    function saOpenUrl(url) { window.location.href = url; }
     function saPwaPrompt() {
       if (!saDeferredPrompt) return Promise.resolve('unavailable');
       var p = saDeferredPrompt;
