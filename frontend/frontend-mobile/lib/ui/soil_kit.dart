@@ -232,6 +232,13 @@ PredictionResult recommendTomatoFirst(SensorData d) {
   return PredictionResult(crop: ranked.first.crop, confidence: ranked.first.probability, topCrops: ranked);
 }
 
+/// Hasil tetap untuk mode demo (presentasi) — tidak membaca data sensor.
+PredictionResult demoRecommendation() => PredictionResult(crop: 'Terong', confidence: 86, topCrops: [
+      CropRecommendation(crop: 'Terong', probability: 86),
+      CropRecommendation(crop: 'Tomat', probability: 63),
+      CropRecommendation(crop: 'Cabai', probability: 49),
+    ]);
+
 /// Probabilitas model → label "Indeks Kesesuaian Lahan".
 /// Ambang 60 / 35 adalah awal; sesuaikan setelah kalibrasi probabilitas.
 ({String label, Color color}) suitability(double percent) {

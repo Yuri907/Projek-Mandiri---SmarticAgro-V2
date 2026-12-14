@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/prediction_models.dart';
 import 'pages/forgot_password_page.dart';
@@ -458,6 +459,9 @@ class _FlowHomeState extends State<FlowHome> {
   SensorData? _recommendationBasis;
   bool _loading = false;
   final bool _predicting = false;
+  // Mode demo: angka rekomendasi tetap (untuk presentasi). Disimpan di perangkat.
+  static const _demoKey = 'demo_mode';
+  bool _demoMode = false;
   Timer? _timer;
 
   // Notifikasi hasil pembacaan (terbaru di atas)
@@ -504,6 +508,9 @@ class _FlowHomeState extends State<FlowHome> {
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => _demoMode = p.getBool(_demoKey) ?? false);
+    });
     _loadProfileAndHistory();
     _refreshSensor();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _refreshSensor());
@@ -567,7 +574,7 @@ class _FlowHomeState extends State<FlowHome> {
     final s = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
     if (s == null) return;
     // Skor kesesuaian dihitung langsung dari rentang ideal tanaman (Tomat utama).
-    final result = recommendTomatoFirst(s);
+    final result = _demoMode ? demoRecommendation() : recommendTomatoFirst(s);
     setState(() {
       _recommendation = result;
       _recommendationBasis = s;
@@ -764,7 +771,21 @@ class _FlowHomeState extends State<FlowHome> {
             ]),
           ),
         ]),
-        const SizedBox(height: 14),
+        const SizedBox(height: 8),
+        StatefulBuilder(
+          builder: (c, setSheet) => SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Mode demo'),
+            subtitle: const Text('Rekomendasi memakai angka tetap: Terong 86%, Tomat 63%, Cabai 49%'),
+            value: _demoMode,
+            onChanged: (v) async {
+              setSheet(() {});
+              setState(() => _demoMode = v);
+              (await SharedPreferences.getInstance()).setBool(_demoKey, v);
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
         Panel(
           tint: const Color(0xFFFCEAE6),
           radius: 16,
