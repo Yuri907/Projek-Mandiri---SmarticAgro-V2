@@ -447,7 +447,6 @@ class FlowHome extends StatefulWidget {
 
 class _FlowHomeState extends State<FlowHome> {
   final _sensorService = SensorService();
-  final _predictionService = PredictionService();
 
   String _user = 'Pengguna';
   String _role = 'petani';
@@ -458,7 +457,7 @@ class _FlowHomeState extends State<FlowHome> {
   PredictionResult? _recommendation;
   SensorData? _recommendationBasis;
   bool _loading = false;
-  bool _predicting = false;
+  final bool _predicting = false;
   Timer? _timer;
 
   // Notifikasi hasil pembacaan (terbaru di atas)
@@ -468,9 +467,7 @@ class _FlowHomeState extends State<FlowHome> {
   // Data real-time dari ESP32 (WebSocket). Tidak disimpan; data tersimpan tetap _sensor.
   final _liveService = LiveSensorService();
   StreamSubscription<LiveReading>? _liveSub;
-  StreamSubscription<bool>? _liveConnSub;
   LiveReading? _live;
-  bool _liveConnected = false;
   bool? _liveValid; // validitas data live sebelumnya, untuk notifikasi saat berubah
 
   /// Data live dianggap masih berjalan jika datang < 25 detik lalu
@@ -524,9 +521,6 @@ class _FlowHomeState extends State<FlowHome> {
       }
       _liveValid = check.valid;
     });
-    _liveConnSub = _liveService.connection.listen((c) {
-      if (mounted) setState(() => _liveConnected = c);
-    });
     _liveService.start();
   }
 
@@ -534,7 +528,6 @@ class _FlowHomeState extends State<FlowHome> {
   void dispose() {
     _timer?.cancel();
     _liveSub?.cancel();
-    _liveConnSub?.cancel();
     _liveService.dispose();
     super.dispose();
   }
@@ -569,33 +562,17 @@ class _FlowHomeState extends State<FlowHome> {
     });
   }
 
-  Future<void> _analyze() async {
+  void _analyze() {
     // Analisis memakai angka yang sedang tampil: data live jika mengalir dan sensor terbaca.
     final s = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
     if (s == null) return;
-    setState(() => _predicting = true);
-    final result = await _predictionService.predict({
-      'N': s.n,
-      'P': s.p,
-      'K': s.k,
-      'temperature': s.temperature,
-      'humidity': s.humidity,
-      'pH': s.pH,
-      'altitude': s.altitude,
-    });
-    if (!mounted) return;
+    // Skor kesesuaian dihitung langsung dari rentang ideal tanaman (Tomat utama).
+    final result = recommendTomatoFirst(s);
     setState(() {
-      _predicting = false;
-      if (result != null) {
-        _recommendation = result;
-        _recommendationBasis = s;
-      }
+      _recommendation = result;
+      _recommendationBasis = s;
     });
-    if (result == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Layanan rekomendasi belum merespons. Periksa koneksi ke server.')));
-    } else {
-      _openRecommendation();
-    }
+    _openRecommendation();
   }
 
   void _openRecommendation() {
@@ -842,9 +819,6 @@ class _FlowHomeState extends State<FlowHome> {
     final streaming = _liveFresh;
     final s = streaming ? _live!.data : _sensor;
     final check = s == null ? null : checkReading(s);
-    final liveState = streaming
-        ? (_live!.sensorsOk ? _LiveState.live : _LiveState.sensorError)
-        : (_liveConnected ? _LiveState.waiting : _LiveState.offline);
     return RefreshIndicator(
       onRefresh: () async {
         await _refreshSensor();
@@ -896,7 +870,7 @@ class _FlowHomeState extends State<FlowHome> {
           else ...[
             FadeSlideIn(
               delay: const Duration(milliseconds: 120),
-              child: _FieldCard(data: s, live: !_loading, liveState: liveState, onTap: () => _openDetail(s)),
+              child: _FieldCard(data: s, live: !_loading, streaming: streaming, onTap: () => _openDetail(s)),
             ),
             const SizedBox(height: 22),
             FadeSlideIn(
@@ -1090,62 +1064,17 @@ class _GlassIconButton extends StatelessWidget {
 }
 
 /// Kartu lahan hijau (wireframe "Lahan 1") — lokasi, waktu, status.
-/// Status aliran data real-time dari ESP32.
-enum _LiveState { live, sensorError, waiting, offline }
-
-/// Titik berkedip + label untuk status data live.
-class _LivePill extends StatefulWidget {
-  final _LiveState state;
-  const _LivePill({required this.state});
-
-  @override
-  State<_LivePill> createState() => _LivePillState();
-}
-
-class _LivePillState extends State<_LivePill> with SingleTickerProviderStateMixin {
-  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final (label, color, bg, blink) = switch (widget.state) {
-      _LiveState.live => ('LIVE', Colors.white, const Color(0xFFD9483B), true),
-      _LiveState.sensorError => ('Sensor tidak terbaca', SA.bad, const Color(0xFFFCEAE6), false),
-      _LiveState.waiting => ('Menunggu alat…', Colors.white, SA.a(Colors.white, .14), true),
-      _LiveState.offline => ('Alat offline · data tersimpan', Colors.white, SA.a(Colors.white, .14), false),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(99)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        FadeTransition(
-          opacity: blink ? Tween(begin: .25, end: 1.0).animate(_pulse) : const AlwaysStoppedAnimation(1.0),
-          child: Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .3)),
-      ]),
-    );
-  }
-}
-
 class _FieldCard extends StatelessWidget {
   final SensorData data;
   final bool live;
-  final _LiveState liveState;
+  final bool streaming;
   final VoidCallback onTap;
-  const _FieldCard({required this.data, required this.live, required this.liveState, required this.onTap});
+  const _FieldCard({required this.data, required this.live, required this.streaming, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final t = readingTime(data);
     final check = checkReading(data);
-    final streaming = liveState == _LiveState.live || liveState == _LiveState.sensorError;
     return Panel(
       dark: true,
       radius: 24,
@@ -1184,7 +1113,6 @@ class _FieldCard extends StatelessWidget {
                 ]),
                 const SizedBox(height: 14),
                 Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  _LivePill(state: liveState),
                   if (!streaming) ...[
                     StatusPill(label: fmtDate(t), color: Colors.white, icon: Icons.calendar_today_rounded, background: SA.a(Colors.white, .14)),
                     StatusPill(label: fmtTime(t), color: Colors.white, icon: Icons.schedule_rounded, background: SA.a(Colors.white, .14)),
@@ -1373,7 +1301,7 @@ class FlowRecommendation extends StatelessWidget {
     final crops = result.topCrops.isNotEmpty ? result.topCrops : [CropRecommendation(crop: result.crop, probability: result.confidence)];
     final top = crops.first;
     final fit = suitability(top.probability);
-    final others = crops.skip(1).take(4).toList();
+    final others = crops.skip(1).take(2).toList(); // tampil 3: utama + 2 alternatif
     final t = readingTime(basis);
 
     return _GlassPage(
@@ -1478,7 +1406,7 @@ class FlowRecommendation extends StatelessWidget {
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Indeks kesesuaian adalah probabilitas prediksi model berdasarkan data latih — bukan kepastian mutlak. Gunakan sebagai bahan pertimbangan sebelum menanam.',
+                  'Indeks kesesuaian menunjukkan seberapa dekat pH, suhu, kelembapan, N, P, K, dan EC tanah dengan rentang ideal tiap tanaman (100% = semua parameter ideal). Gunakan sebagai bahan pertimbangan sebelum menanam.',
                   style: TextStyle(fontSize: 12.5, height: 1.45),
                 ),
               ),

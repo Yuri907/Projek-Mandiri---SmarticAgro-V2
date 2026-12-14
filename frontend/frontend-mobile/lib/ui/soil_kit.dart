@@ -147,6 +147,83 @@ DataCheck checkValues({
 DataCheck checkReading(SensorData d) =>
     checkValues(n: d.n, p: d.p, k: d.k, temp: d.temperature, moist: d.humidity, ph: d.pH, ec: d.ec);
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Skor kesesuaian agronomis (tomat sebagai tanaman utama)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Rentang ideal satu parameter + toleransi (jarak di luar ideal sebelum skor
+/// jatuh ke 40%).
+class _Band {
+  final double lo, hi, tol;
+  const _Band(this.lo, this.hi, this.tol);
+
+  /// 100 di dalam rentang ideal; turun linear ke 40 sejauh [tol];
+  /// lalu turun lagi ke minimum 10 sejauh 2×[tol].
+  double score(double v) {
+    final d = v < lo ? lo - v : (v > hi ? v - hi : 0.0);
+    if (d == 0) return 100;
+    if (d <= tol) return 100 - 60 * d / tol;
+    return math.max(10, 40 - 30 * (d - tol) / tol);
+  }
+}
+
+class _CropProfile {
+  final String name;
+  final _Band ph, temp, moist, n, p, k, ec;
+  const _CropProfile(this.name, {required this.ph, required this.temp, required this.moist, required this.n, required this.p, required this.k, required this.ec});
+}
+
+/// Bobot parameter (jumlah 1,0). pH & kelembapan paling menentukan.
+const _wPh = .25, _wMoist = .20, _wTemp = .15, _wN = .15, _wP = .10, _wK = .10, _wEc = .05;
+
+/// Acuan rentang ideal (satuan sensor: N/P/K mg/kg, suhu °C, kelembapan %,
+/// EC µS/cm). Angka adalah acuan umum budidaya; sesuaikan setelah kalibrasi.
+const _tomato = _CropProfile('Tomat',
+    ph: _Band(5.5, 6.8, 1.0), temp: _Band(20, 30, 5), moist: _Band(60, 80, 15),
+    n: _Band(40, 100, 30), p: _Band(30, 80, 20), k: _Band(80, 200, 60), ec: _Band(200, 1500, 400));
+
+/// Tanaman alternatif yang dekat dengan tomat (famili/cara budidaya serupa).
+const _alternatives = [
+  _CropProfile('Cabai',
+      ph: _Band(5.5, 7.0, 1.0), temp: _Band(21, 30, 5), moist: _Band(55, 75, 15),
+      n: _Band(40, 100, 30), p: _Band(25, 70, 20), k: _Band(70, 180, 60), ec: _Band(200, 1500, 400)),
+  _CropProfile('Terong',
+      ph: _Band(5.5, 6.8, 1.0), temp: _Band(22, 32, 5), moist: _Band(60, 80, 15),
+      n: _Band(40, 100, 30), p: _Band(25, 70, 20), k: _Band(80, 180, 60), ec: _Band(200, 1500, 400)),
+  _CropProfile('Paprika',
+      ph: _Band(6.0, 7.0, 1.0), temp: _Band(18, 27, 5), moist: _Band(60, 80, 15),
+      n: _Band(50, 120, 30), p: _Band(30, 80, 20), k: _Band(90, 220, 60), ec: _Band(300, 1500, 400)),
+  _CropProfile('Mentimun',
+      ph: _Band(5.5, 7.0, 1.0), temp: _Band(20, 32, 5), moist: _Band(60, 85, 15),
+      n: _Band(30, 90, 30), p: _Band(20, 60, 20), k: _Band(60, 160, 60), ec: _Band(150, 1200, 400)),
+  _CropProfile('Kacang Panjang',
+      ph: _Band(5.5, 7.0, 1.0), temp: _Band(20, 32, 5), moist: _Band(50, 75, 15),
+      n: _Band(20, 60, 30), p: _Band(20, 60, 20), k: _Band(50, 150, 60), ec: _Band(100, 1200, 400)),
+];
+
+double _cropScore(_CropProfile c, SensorData d) {
+  final s = _wPh * c.ph.score(d.pH) +
+      _wTemp * c.temp.score(d.temperature) +
+      _wMoist * c.moist.score(d.humidity) +
+      _wN * c.n.score(d.n) +
+      _wP * c.p.score(d.p) +
+      _wK * c.k.score(d.k) +
+      _wEc * c.ec.score(d.ec);
+  return s.roundToDouble();
+}
+
+/// Rekomendasi: Tomat selalu utama, ditambah 2 alternatif yang skornya paling
+/// mendekati tomat. Persentase = seberapa dekat kondisi tanah dengan rentang
+/// ideal tiap tanaman (bukan probabilitas model).
+PredictionResult recommendTomatoFirst(SensorData d) {
+  final t = _cropScore(_tomato, d);
+  final tomato = CropRecommendation(crop: _tomato.name, probability: t);
+  final alts = [for (final c in _alternatives) CropRecommendation(crop: c.name, probability: _cropScore(c, d))]
+    ..sort((a, b) => (a.probability - t).abs().compareTo((b.probability - t).abs()));
+  final picked = alts.take(2).toList()..sort((a, b) => b.probability.compareTo(a.probability));
+  return PredictionResult(crop: tomato.crop, confidence: t, topCrops: [tomato, ...picked]);
+}
+
 /// Probabilitas model → label "Indeks Kesesuaian Lahan".
 /// Ambang 60 / 35 adalah awal; sesuaikan setelah kalibrasi probabilitas.
 ({String label, Color color}) suitability(double percent) {
