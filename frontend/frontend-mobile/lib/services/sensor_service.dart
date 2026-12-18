@@ -29,8 +29,15 @@ class SensorService {
   }
 
   Future<List<Map<String, dynamic>>> fetchSensorHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('token');
+    if (token == null || token.isEmpty) {
+      throw Exception('Silakan login untuk melihat histori akun.');
+    }
+
     final response = await http.get(
-      Uri.parse('${AppConstants.monitoringApiUrl}/measurements?per_page=100'),
+      Uri.parse('${AppConstants.baseUrl}/api/sensor/history'),
+      headers: {'Authorization': 'Bearer $token'},
     ).timeout(const Duration(seconds: 10));
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode < 200 || response.statusCode >= 300 || decoded['data'] is! List) {
@@ -39,19 +46,53 @@ class SensorService {
     return (decoded['data'] as List)
         .map((item) {
           final row = Map<String, dynamic>.from(item as Map);
-          row['created_at'] = _parseServerTime(row['received_at']?.toString()).toIso8601String();
+          row['created_at'] = _parseServerTime(row['created_at']?.toString()).toIso8601String();
           row['nitrogen'] = row['nitrogen'] ?? 0;
           row['phosphorus'] = row['phosphorus'] ?? 0;
           row['potassium'] = row['potassium'] ?? 0;
-          row['ph'] = row['soil_ph'] ?? 0;
-          row['temperature'] = row['soil_temperature'] ?? 0;
-          row['humidity'] = row['soil_moisture'] ?? 0;
-          row['ec'] = row['soil_ec'] ?? 0;
+          row['ph'] = row['ph'] ?? 0;
+          row['temperature'] = row['temperature'] ?? 0;
+          row['humidity'] = row['humidity'] ?? 0;
+          row['ec'] = row['ec'] ?? 0;
           row['latitude'] = row['latitude'] ?? 0;
           row['longitude'] = row['longitude'] ?? 0;
           return row;
         })
         .toList();
+  }
+
+  Future<void> saveAccountReading(SensorData reading) async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('token');
+    if (token == null || token.isEmpty) {
+      throw Exception('Silakan login kembali untuk menyimpan histori.');
+    }
+
+    final response = await http.post(
+      Uri.parse('${AppConstants.baseUrl}/api/sensor/history'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode({
+        'N': reading.n,
+        'P': reading.p,
+        'K': reading.k,
+        'temperature': reading.temperature,
+        'humidity': reading.humidity,
+        'pH': reading.pH,
+        'ec': reading.ec,
+        'lat': reading.latitude,
+        'lon': reading.longitude,
+        'alt': reading.altitude,
+        'sat': reading.satellites,
+      }),
+    ).timeout(const Duration(seconds: 10));
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 201 || decoded['status'] != 'success') {
+      throw Exception(decoded['message'] ?? 'Gagal menyimpan histori sensor.');
+    }
   }
 
   Future<SensorData?> fetchLatestSensorData() async {

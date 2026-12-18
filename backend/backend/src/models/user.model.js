@@ -5,7 +5,7 @@ class UserModel {
         const query = `
             INSERT INTO users (username, email, password, created_at, updated_at)
             VALUES ($1, $2, $3, NOW(), NOW())
-            RETURNING id, username, email, created_at
+            RETURNING id, username, email, role, created_at
         `;
         const values = [username, email, hashedPassword];
         const result = await pool.query(query, values);
@@ -25,7 +25,7 @@ class UserModel {
     }
 
     async findById(id) {
-        const query = 'SELECT id, username, email, created_at, updated_at FROM users WHERE id = $1';
+        const query = 'SELECT id, username, email, role, created_at, updated_at FROM users WHERE id = $1';
         const result = await pool.query(query, [id]);
         return result.rows[0];
     }

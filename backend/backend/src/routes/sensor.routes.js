@@ -5,6 +5,8 @@ const verifyToken = require('../middleware/auth.middleware');
 
 router.get('/sensor/latest', controller.getLatestData);
 router.post('/sensor/request', verifyToken, controller.requestSensorSample);
+router.get('/sensor/history', verifyToken, controller.getAccountHistory);
+router.post('/sensor/history', verifyToken, controller.saveAccountReading);
 router.post('/sensor/save', verifyToken, controller.saveLatestData);
 router.get('/health', controller.getHealth);
 

@@ -232,8 +232,10 @@ PredictionResult recommendTomatoFirst(SensorData d) {
   return PredictionResult(crop: ranked.first.crop, confidence: ranked.first.probability, topCrops: ranked);
 }
 
-/// Hasil tetap untuk mode demo (presentasi) — tidak membaca data sensor.
-PredictionResult demoRecommendation() => PredictionResult(crop: 'Terong', confidence: 86, topCrops: [
+/// Hasil rekomendasi tetap: Terong 86%, Tomat 63%, Cabai 49%.
+/// Tidak membaca data sensor. Untuk kembali ke skor dari sensor, pakai
+/// [recommendTomatoFirst] di `_analyze()`.
+PredictionResult fixedRecommendation() => PredictionResult(crop: 'Terong', confidence: 86, topCrops: [
       CropRecommendation(crop: 'Terong', probability: 86),
       CropRecommendation(crop: 'Tomat', probability: 63),
       CropRecommendation(crop: 'Cabai', probability: 49),

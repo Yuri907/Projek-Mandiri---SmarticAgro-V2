@@ -61,7 +61,7 @@ class AuthController {
 
             // Generate JWT token
             const token = jwt.sign(
-                { id: newUser.id, username: newUser.username, email: newUser.email },
+                { id: newUser.id, username: newUser.username, email: newUser.email, role: newUser.role || 'petani' },
                 authConfig.secret,
                 { expiresIn: authConfig.expiresIn }
             );
@@ -74,6 +74,7 @@ class AuthController {
                         id: newUser.id,
                         username: newUser.username,
                         email: newUser.email,
+                        role: newUser.role || 'petani',
                         created_at: newUser.created_at
                     },
                     token: token
@@ -123,7 +124,7 @@ class AuthController {
 
             // Generate JWT token
             const token = jwt.sign(
-                { id: user.id, username: user.username, email: user.email },
+                { id: user.id, username: user.username, email: user.email, role: user.role || 'petani' },
                 authConfig.secret,
                 { expiresIn: authConfig.expiresIn }
             );
@@ -135,7 +136,8 @@ class AuthController {
                     user: {
                         id: user.id,
                         username: user.username,
-                        email: user.email
+                        email: user.email,
+                        role: user.role || 'petani'
                     },
                     token: token
                 }

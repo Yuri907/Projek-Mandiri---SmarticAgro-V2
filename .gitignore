@@ -7,3 +7,6 @@ build/
 .venv/
 venv/
 __pycache__/
+
+# Local device credentials
+**/secrets.h
