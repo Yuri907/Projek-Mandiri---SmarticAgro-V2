@@ -457,9 +457,6 @@ class _FlowHomeState extends State<FlowHome> {
   PredictionResult? _recommendation;
   SensorData? _recommendationBasis;
   bool _loading = false;
-  bool _booting = false;
-  Completer<LiveReading>? _pendingBoot;
-  DateTime? _bootRequestedAt;
   final bool _predicting = false;
   Timer? _timer;
 
@@ -513,15 +510,6 @@ class _FlowHomeState extends State<FlowHome> {
     _liveSub = _liveService.readings.listen((r) {
       if (!mounted) return;
       setState(() => _live = r);
-      final pendingBoot = _pendingBoot;
-      final requestedAt = _bootRequestedAt;
-      if (pendingBoot != null &&
-          !pendingBoot.isCompleted &&
-          requestedAt != null &&
-          r.receivedAt.isAfter(requestedAt) &&
-          r.sensorsOk) {
-        pendingBoot.complete(r);
-      }
       // Beri tahu hanya saat status berubah (tidak tiap 5 detik).
       final check = checkReading(r.data);
       if (_liveValid != null && _liveValid != check.valid) {
@@ -572,44 +560,6 @@ class _FlowHomeState extends State<FlowHome> {
       _loading = false;
       if (latest != null) _sensor = latest;
     });
-  }
-
-  Future<void> _bootSensor() async {
-    if (_booting) return;
-
-    final pendingBoot = Completer<LiveReading>();
-    setState(() {
-      _booting = true;
-      _pendingBoot = pendingBoot;
-      _bootRequestedAt = null;
-    });
-
-    try {
-      await _sensorService.requestSensorSample();
-      if (!mounted) return;
-      _bootRequestedAt = DateTime.now();
-      _pushNotice(_NoticeKind.success, 'Perintah Boot dikirim', 'Menunggu pembacaan baru dari sensor…');
-
-      final reading = await pendingBoot.future.timeout(const Duration(seconds: 5));
-      await _sensorService.saveAccountReading(reading.data);
-      if (!mounted) return;
-      setState(() => _sensor = reading.data);
-      await _loadProfileAndHistory();
-      if (!mounted) return;
-      _pushNotice(_NoticeKind.success, 'Histori diperbarui', 'Pembacaan berhasil disimpan ke histori akun.');
-    } on TimeoutException {
-      if (mounted) {
-        _pushNotice(_NoticeKind.invalid, 'Sensor belum merespons', 'Belum ada pembacaan baru yang diterima dalam 5 detik.');
-      }
-    } catch (error) {
-      if (mounted) {
-        _pushNotice(_NoticeKind.invalid, 'Boot gagal', error.toString());
-      }
-    } finally {
-      _pendingBoot = null;
-      _bootRequestedAt = null;
-      if (mounted) setState(() => _booting = false);
-    }
   }
 
   void _analyze() {
@@ -908,15 +858,6 @@ class _FlowHomeState extends State<FlowHome> {
               Text('${greeting()},', style: const TextStyle(color: SA.muted, fontSize: 15)),
               Text(_user, style: Theme.of(context).textTheme.headlineSmall),
             ]),
-          ),
-          FadeSlideIn(
-            delay: const Duration(milliseconds: 100),
-            child: PrimaryButton(
-              label: 'Boot Sensor',
-              icon: Icons.power_settings_new_rounded,
-              busy: _booting,
-              onPressed: _bootSensor,
-            ),
           ),
           const SizedBox(height: 16),
           if (s == null && _loading)

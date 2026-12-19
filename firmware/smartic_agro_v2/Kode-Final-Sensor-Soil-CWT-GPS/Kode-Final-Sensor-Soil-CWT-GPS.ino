@@ -1,4 +1,3 @@
-#include "secrets.h"
 /*
 * ==============================================================================
 * NAMA PROYEK    : Smartic Agro V2
@@ -7,10 +6,12 @@
 * AUTHOR         : Yuri Elva dan Meila Ayu Diah Sari
 * DESKRIPSI      : Kode pembacaan sensor NPK-7in1 - sensor CWT - Modul GPS
 * BOARD          : ESP32-S3 ModuBus
-* PEMBARUAN      : [REMOTE BOOT] ESP32 menerima perintah "capture" dari
-*                  app/web lewat MQTT, hasilnya sama seperti tombol BOOT
-*                  [LIVE] setiap pembacaan sensor juga dikirim ke topik live
-*                  untuk tampilan real-time di app (tidak disimpan ke DB)
+* PEMBARUAN      : [MODE MONITORING] Tanpa tombol BOOT dan tanpa perintah
+*                  dari app/web. Data dikirim OTOMATIS setiap
+*                  AUTO_PUBLISH_INTERVAL ke server lewat MQTT.
+*                  [2 KONDISI] (1) Menunggu GPS FIX (lat, lon, alt valid)
+*                  sebelum mengambil sampel. (2) Payload TIDAK dikirim
+*                  jika parameter bernilai 0 lebih dari MAX_ZERO_PARAMS.
 * ==============================================================================
  */
 
@@ -19,6 +20,7 @@
 #include <ModbusMaster.h>
 #include <TinyGPSPlus.h>
 #include <cstring>
+#include "secrets.h"
 
 // [BARU] Library untuk waktu (NTP) dan penyimpanan sample_id di flash
 #include <Preferences.h>
@@ -29,25 +31,15 @@
 // ==================================================
 // WIFI
 // ==================================================
+
 // ==================================================
 // MQTT VPS
 // ==================================================
 const char* MQTT_HOST = "43.173.30.155";   // VPS baru (akun sendiri)
 const uint16_t MQTT_PORT = 1883;
 
-const char* MQTT_USER = "esp32_node";
 const char* MQTT_TOPIC = "smarticagro/v2/sensor";
 const char* DEVICE_ID = "smartic_agro_01";
-
-// [BARU - REMOTE BOOT] Topik perintah dari app/web.
-// Isi pesan: {"command":"capture","request_id":"...","requested_at":"..."}
-const char* MQTT_COMMAND_TOPIC = "smarticagro/v2/command";
-
-// [BARU - LIVE] Topik data real-time untuk app.
-// Sengaja di LUAR smarticagro/v2/# supaya mqtt-bridge TIDAK menyimpannya
-// ke database. Yang tersimpan tetap hanya data dari tombol BOOT / capture.
-// Perintah dari app untuk mempercepat pembacaan: {"command":"live"}
-const char* MQTT_LIVE_TOPIC = "smarticagro/live/sensor";
 
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
@@ -78,41 +70,43 @@ bool gpsTimeEverSynced = false;
 // ==================================================
 // INTERVAL
 // ==================================================
-const unsigned long READ_INTERVAL = 10000;
+const unsigned long READ_INTERVAL = 60000;   // hanya untuk tampilan Serial Monitor
 const unsigned long WIFI_RETRY_INTERVAL = 10000;
 const unsigned long MQTT_RETRY_INTERVAL = 5000;
-const unsigned long BUTTON_DEBOUNCE_MS = 250;
 const unsigned long GPS_PRINT_INTERVAL = 5000;
 
-// [BARU] Anti data dobel: setelah 1 tekan diterima, tombol harus
-// dilepas (stabil) dan tekan berikutnya baru dihitung setelah jeda ini
-const unsigned long BUTTON_LOCKOUT_MS = 1500;
+// [MODE MONITORING] Interval kirim data otomatis ke server.
+// Ubah angka ini sesuai kebutuhan (5000 = 5 detik, 60000 = 1 menit).
+const unsigned long AUTO_PUBLISH_INTERVAL = 5000;
+
+// [MODE MONITORING] Jeda awal setelah ESP32 menyala sebelum kirim pertama,
+// memberi waktu WiFi, MQTT, jam NTP, dan GPS untuk siap.
+const unsigned long FIRST_PUBLISH_DELAY = 30000;
 
 // [BARU] Jeda kirim ulang jika publish MQTT gagal
 const unsigned long PUBLISH_RETRY_INTERVAL = 3000;
 
-// [BARU] Jumlah percobaan baca sensor saat tombol ditekan
+// [BARU] Jumlah percobaan baca sensor setiap kali mengambil sampel
 const uint8_t SENSOR_READ_RETRY = 3;
 
-// [BARU - REMOTE BOOT] Jeda minimum antar perintah capture dari app/web,
-// sama seperti jeda tombol BOOT, agar tombol app yang ditekan berkali-kali
-// tidak membuat data dobel
-const unsigned long REMOTE_CAPTURE_LOCKOUT_MS = 1500;
+// [KONDISI 2] Batas jumlah parameter bernilai 0.
+// Jika parameter bernilai 0 LEBIH DARI angka ini, payload TIDAK dikirim.
+// 4 -> 0 s.d. 4 parameter nol masih dikirim, 5 atau lebih ditolak.
+const uint8_t MAX_ZERO_PARAMS = 4;
 
-// [BARU - REMOTE BOOT] Interval keep-alive MQTT (detik).
+// [KONDISI 1] Jeda tampilan pesan "menunggu GPS" di Serial
+const unsigned long GPS_WAIT_PRINT_MS = 5000;
+
+// Interval keep-alive MQTT (detik).
 // Mengurangi putus koneksi "exceeded timeout" di broker.
 const uint16_t MQTT_KEEPALIVE_SEC = 60;
-
-// [BARU - LIVE] Saat app sedang dibuka, sensor dibaca tiap 2 detik.
-// App mengirim ulang perintah "live" secara berkala; jika tidak ada
-// perintah baru selama LIVE_MODE_DURATION_MS, kembali ke READ_INTERVAL.
-const unsigned long LIVE_READ_INTERVAL = 2000;
-const unsigned long LIVE_MODE_DURATION_MS = 60000;
 
 unsigned long lastRead = 0;
 unsigned long lastWiFiAttempt = 0;
 unsigned long lastMQTTAttempt = 0;
 unsigned long lastPublishAttempt = 0;   // [BARU]
+unsigned long lastAutoCapture = 0;      // [MODE MONITORING]
+bool firstCaptureDone = false;          // [MODE MONITORING]
 
 // ==================================================
 // DATA SENSOR NPK
@@ -142,41 +136,15 @@ bool sampleReady = false;
 bool wifiWasConnected = false;
 
 // ==================================================
-// TOMBOL BOOT
+// STATUS PENGIRIMAN
 // ==================================================
-#define BOOT_BUTTON_PIN 0
-
-volatile bool buttonInterrupt = false;
-
 bool publishPending = false;
-bool hasPressedButton = false;
-
-unsigned long lastButtonPress = 0;
 
 uint32_t sampleId = 0;
 
-// [BARU] Status tombol: false = menunggu tombol dilepas dulu
-bool buttonArmed = true;
-unsigned long buttonHighSince = 0;
-
-// ==================================================
-// [BARU - REMOTE BOOT] STATUS PERINTAH DARI APP/WEB
-// Diisi oleh onMqttMessage(), diproses di loop()
-// ==================================================
-bool remoteCaptureRequested = false;
-unsigned long lastRemoteCapture = 0;
-char remoteRequestId[64] = "";
-
-// ==================================================
-// [BARU - LIVE] STATUS MODE LIVE
-// ==================================================
-bool liveRequested = false;        // diisi onMqttMessage()
-bool liveMode = false;             // true = baca sensor tiap LIVE_READ_INTERVAL
-unsigned long liveModeSince = 0;   // waktu perintah "live" terakhir
-
 // ==================================================
 // [BARU] SNAPSHOT PAYLOAD
-// Payload dibuat SEKALI saat tombol ditekan, lalu dikirim apa adanya.
+// Payload dibuat SEKALI saat sampel diambil, lalu dikirim apa adanya.
 // Kalau MQTT gagal, payload yang SAMA dikirim ulang (tidak tertimpa
 // pembacaan sensor berikutnya).
 // ==================================================
@@ -215,8 +183,8 @@ ModbusMaster cwtNode;
 // ==================================================
 // GPS GY-NEO6MV2
 // ==================================================
-#define GPS_RX_PIN 7
-#define GPS_TX_PIN 6
+#define GPS_RX_PIN 6
+#define GPS_TX_PIN 7
 
 const uint32_t GPS_BAUD_LIST[] = {
   115200, 9600, 38400, 57600, 4800
@@ -238,13 +206,6 @@ double gpsLongitude = 0.0;
 double gpsAltitude = 0.0;
 
 bool gpsDataReady = false;
-
-// ==================================================
-// INTERRUPT TOMBOL BOOT
-// ==================================================
-void IRAM_ATTR onBootPressed() {
-  buttonInterrupt = true;
-}
 
 // ==================================================
 // [BARU] CALLBACK SAAT NTP BERHASIL SINKRON
@@ -346,7 +307,7 @@ bool detectGPSBaud() {
     }
   }
 
-  gpsBaudActive = GPS_BAUD_LIST[0];
+  gpsBaudActive = 9600;   // [DIPERBAIKI] baud bawaan NEO-6M
 
   startGPSSerial(gpsBaudActive);
 
@@ -706,18 +667,6 @@ void maintainMQTT() {
     Serial.print("[MQTT] Topic: ");
     Serial.println(MQTT_TOPIC);
 
-    // [BARU - REMOTE BOOT] Dengarkan perintah dari app/web.
-    // Dipanggil setiap kali (re)connect karena sesi MQTT bersih.
-    if (mqtt.subscribe(MQTT_COMMAND_TOPIC, 1)) {
-
-      Serial.print("[MQTT] Mendengarkan perintah di: ");
-      Serial.println(MQTT_COMMAND_TOPIC);
-
-    } else {
-
-      Serial.println("[MQTT] Gagal subscribe topik perintah");
-    }
-
   } else {
 
     Serial.print("[MQTT] Koneksi gagal, state = ");
@@ -919,11 +868,11 @@ const char* validateSensorData() {
 }
 
 // ==================================================
-// [BARU] CEK NILAI 0
+// [KONDISI 2] HITUNG NILAI 0
 // Mengisi 'out' dengan daftar parameter yang bernilai 0.
-// Return true jika ada minimal satu parameter bernilai 0.
+// Return JUMLAH parameter yang bernilai 0.
 // ==================================================
-bool findZeroParams(char* out, size_t size) {
+uint8_t countZeroParams(char* out, size_t size) {
 
   struct Param {
     const char* name;
@@ -943,24 +892,24 @@ bool findZeroParams(char* out, size_t size) {
   };
 
   out[0] = '\0';
-  bool found = false;
+  uint8_t count = 0;
 
   for (uint8_t i = 0; i < sizeof(params) / sizeof(params[0]); i++) {
 
     if (params[i].value == 0) {
 
-      if (found) strlcat(out, ", ", size);
+      if (count > 0) strlcat(out, ", ", size);
       strlcat(out, params[i].name, size);
-      found = true;
+      count++;
     }
   }
 
-  return found;
+  return count;
 }
 
 // ==================================================
 // [BARU] AMBIL SAMPEL BARU + BUAT SNAPSHOT PAYLOAD
-// Dipanggil sekali saat tombol BOOT ditekan.
+// [MODE MONITORING] Dipanggil otomatis setiap AUTO_PUBLISH_INTERVAL.
 // ==================================================
 bool captureSample() {
 
@@ -992,40 +941,44 @@ bool captureSample() {
     );
 
     Serial.println(
-      "[SAMPEL] Cek kabel RS485 lalu tekan tombol BOOT lagi"
+      "[SAMPEL] Cek kabel RS485, dicoba lagi pada jadwal berikutnya"
     );
 
     return false;
   }
 
   // ==================================================
-  // [BARU] TOLAK DATA JIKA ADA PARAMETER BERNILAI 0
+  // [KONDISI 2] TOLAK DATA JIKA NILAI 0 LEBIH DARI MAX_ZERO_PARAMS
   // Sensor dibaca ulang sampai SENSOR_READ_RETRY kali.
-  // Jika masih ada nilai 0, data TIDAK dikirim dan
-  // sample_id TIDAK terpakai.
+  // Jika jumlah nilai 0 masih > MAX_ZERO_PARAMS, payload TIDAK
+  // dikirim dan sample_id TIDAK terpakai.
   // ==================================================
   char zeroList[160];
   uint8_t zeroTry = 1;
+  uint8_t zeroCount = countZeroParams(zeroList, sizeof(zeroList));
 
-  while (findZeroParams(zeroList, sizeof(zeroList))) {
+  while (zeroCount > MAX_ZERO_PARAMS) {
 
     Serial.printf(
-      "[SAMPEL] Percobaan %u/%u: ada nilai 0 -> %s\n",
+      "[SAMPEL] Percobaan %u/%u: %u parameter bernilai 0 (maks %u) -> %s\n",
       zeroTry,
       SENSOR_READ_RETRY,
+      zeroCount,
+      MAX_ZERO_PARAMS,
       zeroList
     );
 
     if (zeroTry >= SENSOR_READ_RETRY) {
 
       Serial.printf(
-        "[SAMPEL] DITOLAK: nilai 0 pada %s\n",
+        "[SAMPEL] DITOLAK: %u parameter bernilai 0 -> %s\n",
+        zeroCount,
         zeroList
       );
 
       Serial.println(
-        "[SAMPEL] Data TIDAK dikirim. Tancapkan probe lebih dalam, "
-        "tunggu 10-20 detik, lalu tekan BOOT lagi"
+        "[SAMPEL] Payload TIDAK dikirim. Cek probe, "
+        "dicoba lagi pada jadwal berikutnya"
       );
 
       return false;
@@ -1045,6 +998,18 @@ bool captureSample() {
 
       return false;
     }
+
+    zeroCount = countZeroParams(zeroList, sizeof(zeroList));
+  }
+
+  if (zeroCount > 0) {
+
+    Serial.printf(
+      "[SAMPEL] %u parameter bernilai 0 (masih <= %u), payload tetap dikirim -> %s\n",
+      zeroCount,
+      MAX_ZERO_PARAMS,
+      zeroList
+    );
   }
 
   // 2. Ambil jam TEPAT setelah sensor dibaca
@@ -1276,74 +1241,68 @@ bool publishSensorData() {
 }
 
 // ==================================================
-// DETEKSI TOMBOL BOOT
-// [DIPERBAIKI] 1 tekan = 1 sampel.
-// Setelah tekan diterima, tombol wajib dilepas (HIGH stabil)
-// dan menunggu BUTTON_LOCKOUT_MS sebelum tekan berikutnya dihitung.
-// Ini mencegah 1 tekan terbaca 2x (data dobel 0,3-0,7 detik).
+// [MODE MONITORING] AMBIL SAMPEL OTOMATIS
+// Menggantikan tombol BOOT. Setiap AUTO_PUBLISH_INTERVAL,
+// ESP32 membaca sensor + membuat snapshot payload, lalu
+// handlePendingPublish() mengirimnya ke server.
 // ==================================================
-void handleBootButton() {
+void handleAutoCapture() {
 
   unsigned long now = millis();
 
-  // Menunggu tombol dilepas setelah tekan sebelumnya
-  if (!buttonArmed) {
+  // Kirim pertama setelah FIRST_PUBLISH_DELAY sejak menyala
+  if (!firstCaptureDone) {
 
-    bool pinHigh =
-      digitalRead(BOOT_BUTTON_PIN) == HIGH;
-
-    if (pinHigh) {
-
-      if (buttonHighSince == 0) {
-        buttonHighSince = now;
-      }
-
-      if (
-        now - buttonHighSince >= BUTTON_DEBOUNCE_MS &&
-        now - lastButtonPress >= BUTTON_LOCKOUT_MS
-      ) {
-        buttonArmed = true;
-      }
-
-    } else {
-
-      buttonHighSince = 0;
+    if (now < FIRST_PUBLISH_DELAY) {
+      return;
     }
 
-    // Buang interrupt pantulan tombol selama belum siap
-    noInterrupts();
-    buttonInterrupt = false;
-    interrupts();
+  } else if (now - lastAutoCapture < AUTO_PUBLISH_INTERVAL) {
 
     return;
   }
 
-  noInterrupts();
+  // ==================================================
+  // [KONDISI 1] TUNGGU GPS FIX
+  // Sampel baru diambil jika GPS sudah mendapat satelit dan
+  // latitude, longitude, altitude bernilai valid.
+  // ==================================================
+  updateGPS();
 
-  bool pressed = buttonInterrupt;
+  if (!gpsDataReady) {
 
-  buttonInterrupt = false;
+    static unsigned long lastGpsWaitPrint = 0;
 
-  interrupts();
+    if (now - lastGpsWaitPrint >= GPS_WAIT_PRINT_MS) {
 
-  if (!pressed) {
+      lastGpsWaitPrint = now;
+
+      uint32_t sat =
+        gps.satellites.isValid()
+        ? gps.satellites.value()
+        : 0;
+
+      Serial.printf(
+        "[KONDISI 1] Menunggu GPS FIX (lat/lon/alt) | Sat: %lu | sampel belum diambil\n",
+        (unsigned long)sat
+      );
+    }
+
     return;
   }
 
-  lastButtonPress = now;
-  hasPressedButton = true;
-
-  buttonArmed = false;
-  buttonHighSince = 0;
+  lastAutoCapture = now;
+  firstCaptureDone = true;
 
   Serial.println();
-  Serial.println("[BUTTON] Tombol BOOT ditekan");
+  Serial.println("[KONDISI 1] GPS FIX OK -> lanjut ke pengambilan sampel");
+  Serial.println("[AUTO] Waktunya mengambil sampel otomatis");
 
   // Jika data sebelumnya belum terkirim, jangan buat data baru
   if (publishPending) {
 
     Serial.printf(
-      "[BUTTON] Diabaikan: sample_id %lu belum terkirim\n",
+      "[AUTO] Dilewati: sample_id %lu belum terkirim\n",
       (unsigned long)sampleId
     );
 
@@ -1357,7 +1316,7 @@ void handleBootButton() {
     publishAttempts = 0;
 
     Serial.printf(
-      "[BUTTON] Permintaan publish diterima (sample_id %lu)\n",
+      "[AUTO] Sampel siap dikirim (sample_id %lu)\n",
       (unsigned long)sampleId
     );
   }
@@ -1416,224 +1375,6 @@ void handlePendingPublish() {
 }
 
 // ==================================================
-// [BARU - REMOTE BOOT] PENERIMA PESAN MQTT
-// Dipanggil otomatis oleh mqtt.loop() saat ada pesan masuk.
-// Di sini HANYA memasang tanda; pembacaan sensor dilakukan di
-// handleRemoteCapture() agar koneksi MQTT tidak tertahan.
-// ==================================================
-void onMqttMessage(
-  char* topic,
-  byte* payload,
-  unsigned int length
-) {
-
-  if (strcmp(topic, MQTT_COMMAND_TOPIC) != 0) {
-    return;
-  }
-
-  String msg;
-  msg.reserve(length);
-
-  for (unsigned int i = 0; i < length; i++) {
-    msg += (char)payload[i];
-  }
-
-  // [BARU - LIVE] App sedang dibuka: percepat pembacaan sensor
-  if (msg.indexOf("\"live\"") >= 0) {
-    liveRequested = true;
-    return;
-  }
-
-  if (msg.indexOf("\"capture\"") < 0) {
-
-    Serial.print("[MQTT] Perintah tidak dikenal: ");
-    Serial.println(msg);
-
-    return;
-  }
-
-  // Ambil request_id (jika ada) untuk ditampilkan di Serial
-  remoteRequestId[0] = '\0';
-
-  int keyPos = msg.indexOf("\"request_id\"");
-
-  if (keyPos >= 0) {
-
-    int start = msg.indexOf('"', msg.indexOf(':', keyPos) + 1);
-    int end = (start >= 0) ? msg.indexOf('"', start + 1) : -1;
-
-    if (start >= 0 && end > start) {
-      msg.substring(start + 1, end).toCharArray(
-        remoteRequestId,
-        sizeof(remoteRequestId)
-      );
-    }
-  }
-
-  remoteCaptureRequested = true;
-}
-
-// ==================================================
-// [BARU - REMOTE BOOT] PROSES PERINTAH CAPTURE
-// Alurnya SAMA PERSIS dengan tombol BOOT fisik:
-// captureSample() -> publishPending -> handlePendingPublish()
-// ==================================================
-void handleRemoteCapture() {
-
-  if (!remoteCaptureRequested) {
-    return;
-  }
-
-  remoteCaptureRequested = false;
-
-  unsigned long now = millis();
-
-  Serial.println();
-  Serial.printf(
-    "[REMOTE] Perintah capture dari app/web diterima (request_id: %s)\n",
-    remoteRequestId[0] ? remoteRequestId : "-"
-  );
-
-  // Anti data dobel jika tombol app ditekan berkali-kali
-  if (
-    lastRemoteCapture != 0 &&
-    now - lastRemoteCapture < REMOTE_CAPTURE_LOCKOUT_MS
-  ) {
-
-    Serial.println(
-      "[REMOTE] Diabaikan: terlalu cepat dari perintah sebelumnya"
-    );
-
-    return;
-  }
-
-  lastRemoteCapture = now;
-
-  // Jika data sebelumnya belum terkirim, jangan buat data baru
-  if (publishPending) {
-
-    Serial.printf(
-      "[REMOTE] Diabaikan: sample_id %lu belum terkirim\n",
-      (unsigned long)sampleId
-    );
-
-    return;
-  }
-
-  // Baca sensor baru + catat waktu + buat snapshot
-  if (captureSample()) {
-
-    publishPending = true;
-    publishAttempts = 0;
-
-    Serial.printf(
-      "[REMOTE] Permintaan publish diterima (sample_id %lu)\n",
-      (unsigned long)sampleId
-    );
-  }
-}
-
-// ==================================================
-// [BARU - LIVE] ATUR MODE LIVE
-// Aktif saat ada perintah "live" dari app, mati sendiri setelah
-// LIVE_MODE_DURATION_MS tanpa perintah baru (app sudah ditutup).
-// ==================================================
-void handleLiveMode() {
-
-  unsigned long now = millis();
-
-  if (liveRequested) {
-
-    liveRequested = false;
-    liveModeSince = now;
-
-    if (!liveMode) {
-
-      liveMode = true;
-
-      Serial.println(
-        "[LIVE] App terbuka: sensor dibaca tiap 2 detik"
-      );
-    }
-  }
-
-  if (liveMode && now - liveModeSince >= LIVE_MODE_DURATION_MS) {
-
-    liveMode = false;
-
-    Serial.println(
-      "[LIVE] Tidak ada app terbuka: kembali baca tiap 10 detik"
-    );
-  }
-}
-
-// ==================================================
-// [BARU - LIVE] KIRIM DATA REAL-TIME
-// Dipanggil setelah setiap pembacaan sensor berkala.
-// Tanpa sample_id: data ini hanya untuk tampilan, bukan untuk disimpan.
-// npk_ok / cwt_ok = false berarti sensor gagal dibaca (nilai lama).
-// ==================================================
-void publishLiveData() {
-
-  if (!mqtt.connected()) {
-    return;
-  }
-
-  char gpsPart[128];
-
-  if (gpsDataReady) {
-
-    snprintf(
-      gpsPart,
-      sizeof(gpsPart),
-      "\"latitude\":%.8f,\"longitude\":%.8f,\"altitude\":%.2f",
-      gpsLatitude,
-      gpsLongitude,
-      gpsAltitude
-    );
-
-  } else {
-
-    strlcpy(
-      gpsPart,
-      "\"latitude\":null,\"longitude\":null,\"altitude\":null",
-      sizeof(gpsPart)
-    );
-  }
-
-  char livePayload[512];
-
-  snprintf(
-    livePayload,
-    sizeof(livePayload),
-    "{\"device_id\":\"%s\","
-    "\"soil_temperature\":%.1f,\"soil_moisture\":%.1f,"
-    "\"soil_ec\":%u,\"soil_ph\":%.1f,"
-    "\"nitrogen\":%u,\"phosphorus\":%u,\"potassium\":%u,"
-    "\"air_temperature\":%.1f,\"air_humidity\":%.1f,"
-    "%s,"
-    "\"npk_ok\":%s,\"cwt_ok\":%s,"
-    "\"data_status\":\"%s\","
-    "\"live_mode\":%s,\"uptime_ms\":%lu}",
-    DEVICE_ID,
-    soilTemperatureData, soilMoistureData,
-    (unsigned int)conductivityData, soilPHData,
-    (unsigned int)nitrogenData, (unsigned int)phosphorusData, (unsigned int)potassiumData,
-    airTemperatureData, airHumidityData,
-    gpsPart,
-    npkDataReady ? "true" : "false",
-    cwtDataReady ? "true" : "false",
-    validateSensorData(),
-    liveMode ? "true" : "false",
-    (unsigned long)millis()
-  );
-
-  if (!mqtt.publish(MQTT_LIVE_TOPIC, livePayload)) {
-    Serial.println("[LIVE] Gagal mengirim data live");
-  }
-}
-
-// ==================================================
 // SETUP
 // ==================================================
 void setup() {
@@ -1666,15 +1407,6 @@ void setup() {
   Serial.println("[GPS] Menginisialisasi UART GPS...");
 
   detectGPSBaud();
-
-  // TOMBOL BOOT
-  pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
-
-  attachInterrupt(
-    digitalPinToInterrupt(BOOT_BUTTON_PIN),
-    onBootPressed,
-    FALLING
-  );
 
   // RS485
   pinMode(RS485_RTS_PIN, OUTPUT);
@@ -1715,8 +1447,7 @@ void setup() {
   mqtt.setBufferSize(1024);
   mqtt.setSocketTimeout(2);
 
-  // [BARU - REMOTE BOOT] Penerima perintah dari app/web + keep-alive
-  mqtt.setCallback(onMqttMessage);
+  // Keep-alive MQTT
   mqtt.setKeepAlive(MQTT_KEEPALIVE_SEC);
 
   // WIFI
@@ -1762,20 +1493,19 @@ void setup() {
     "[SYSTEM] Pembacaan sensor setiap 10 detik"
   );
 
+  // [MODE MONITORING]
+  Serial.printf(
+    "[SYSTEM] MODE MONITORING: kirim otomatis setiap %lu detik\n",
+    AUTO_PUBLISH_INTERVAL / 1000
+  );
+
   Serial.println(
-    "[SYSTEM] Publish saat tombol BOOT ditekan"
+    "[SYSTEM] Kondisi 1: sampel diambil hanya jika GPS sudah FIX"
   );
 
-  // [BARU - REMOTE BOOT]
   Serial.printf(
-    "[SYSTEM] Publish juga bisa dari app/web (topik %s)\n",
-    MQTT_COMMAND_TOPIC
-  );
-
-  // [BARU - LIVE]
-  Serial.printf(
-    "[SYSTEM] Data live untuk app dikirim ke %s (tidak disimpan)\n",
-    MQTT_LIVE_TOPIC
+    "[SYSTEM] Kondisi 2: payload ditolak jika nilai 0 lebih dari %u parameter\n",
+    MAX_ZERO_PARAMS
   );
 
   Serial.println(
@@ -1811,31 +1541,18 @@ void loop() {
   maintainGPSTime();
   printTimeStatus();
 
-  // [BARU - LIVE] Mode live aktif/mati sesuai perintah dari app
-  handleLiveMode();
-
   unsigned long now = millis();
 
-  // PEMBACAAN SENSOR SETIAP 10 DETIK (untuk monitor Serial)
-  // [BARU - LIVE] Tiap 2 detik saat app sedang dibuka
-  unsigned long readInterval =
-    liveMode ? LIVE_READ_INTERVAL : READ_INTERVAL;
-
-  if (now - lastRead >= readInterval) {
+  // PEMBACAAN SENSOR SETIAP 60 DETIK (hanya untuk monitor Serial)
+  if (now - lastRead >= READ_INTERVAL) {
 
     lastRead = now;
 
     updateSensorData();
-
-    // [BARU - LIVE] Kirim hasil baca ke app (tidak disimpan ke DB)
-    publishLiveData();
   }
 
-  // DETEKSI TOMBOL BOOT
-  handleBootButton();
-
-  // [BARU - REMOTE BOOT] PERINTAH DARI APP/WEB
-  handleRemoteCapture();
+  // [MODE MONITORING] AMBIL SAMPEL OTOMATIS
+  handleAutoCapture();
 
   // PROSES PUBLISH MQTT
   handlePendingPublish();

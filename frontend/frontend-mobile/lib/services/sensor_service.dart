@@ -5,29 +5,6 @@ import '../models/prediction_models.dart';
 import '../constants/app_constants.dart';
 
 class SensorService {
-  Future<String> requestSensorSample() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
-    if (token == null || token.isEmpty) {
-      throw Exception('Silakan login kembali untuk meminta pembacaan sensor.');
-    }
-
-    final response = await http
-        .post(
-          Uri.parse('${AppConstants.baseUrl}/api/sensor/request'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        )
-        .timeout(const Duration(seconds: 10));
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 202 || decoded['status'] != 'success') {
-      throw Exception(decoded['message'] ?? 'Permintaan pembacaan sensor gagal.');
-    }
-    return decoded['message']?.toString() ?? 'Permintaan pembacaan sensor dikirim ke ESP32.';
-  }
-
   Future<List<Map<String, dynamic>>> fetchSensorHistory() async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('token');
@@ -59,40 +36,6 @@ class SensorService {
           return row;
         })
         .toList();
-  }
-
-  Future<void> saveAccountReading(SensorData reading) async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
-    if (token == null || token.isEmpty) {
-      throw Exception('Silakan login kembali untuk menyimpan histori.');
-    }
-
-    final response = await http.post(
-      Uri.parse('${AppConstants.baseUrl}/api/sensor/history'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: jsonEncode({
-        'N': reading.n,
-        'P': reading.p,
-        'K': reading.k,
-        'temperature': reading.temperature,
-        'humidity': reading.humidity,
-        'pH': reading.pH,
-        'ec': reading.ec,
-        'lat': reading.latitude,
-        'lon': reading.longitude,
-        'alt': reading.altitude,
-        'sat': reading.satellites,
-      }),
-    ).timeout(const Duration(seconds: 10));
-
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 201 || decoded['status'] != 'success') {
-      throw Exception(decoded['message'] ?? 'Gagal menyimpan histori sensor.');
-    }
   }
 
   Future<SensorData?> fetchLatestSensorData() async {
