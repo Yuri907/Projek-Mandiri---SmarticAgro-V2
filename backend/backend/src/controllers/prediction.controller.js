@@ -7,10 +7,10 @@ const ML_SERVICE_URL = process.env.ML_SERVICE_URL || 'http://localhost:8000';
 class PredictionController {
     async predictCrop(req, res) {
         try {
-            const { N, P, K, temperature, humidity, pH, altitude } = req.body;
+            const { N, P, K, temperature, humidity, pH, ec, altitude } = req.body;
 
             // Validasi input
-            const requiredFields = ['N', 'P', 'K', 'temperature', 'humidity', 'pH'];
+            const requiredFields = ['N', 'P', 'K', 'temperature', 'humidity', 'pH', 'ec'];
             const missingFields = requiredFields.filter(field => req.body[field] === undefined);
 
             if (missingFields.length > 0) {
@@ -39,6 +39,7 @@ class PredictionController {
                 temperature: parseFloat(temperature),
                 humidity: parseFloat(humidity),
                 pH: parseFloat(pH),
+                ec: parseFloat(ec),
                 altitude: parseFloat(altitude || 0)
             };
 
@@ -93,6 +94,7 @@ class PredictionController {
                 temperature: parseFloat(latestData.temperature),
                 humidity: parseFloat(latestData.humidity),
                 pH: parseFloat(latestData.pH),
+                ec: parseFloat(latestData.ec),
                 altitude: parseFloat(req.query.altitude || req.body.altitude || 0) 
             };
 

@@ -447,6 +447,7 @@ class FlowHome extends StatefulWidget {
 
 class _FlowHomeState extends State<FlowHome> {
   final _sensorService = SensorService();
+  final _predictionService = PredictionService();
 
   String _user = 'Pengguna';
   String _role = 'petani';
@@ -457,7 +458,7 @@ class _FlowHomeState extends State<FlowHome> {
   PredictionResult? _recommendation;
   SensorData? _recommendationBasis;
   bool _loading = false;
-  final bool _predicting = false;
+  bool _predicting = false;
   Timer? _timer;
 
   // Notifikasi hasil pembacaan (terbaru di atas)
@@ -562,15 +563,38 @@ class _FlowHomeState extends State<FlowHome> {
     });
   }
 
-  void _analyze() {
+  Future<void> _analyze() async {
+    if (_predicting) return;
     // Analisis memakai angka yang sedang tampil: data live jika mengalir dan sensor terbaca.
     final s = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
     if (s == null) return;
-    final result = fixedRecommendation();
-    setState(() {
-      _recommendation = result;
-      _recommendationBasis = s;
+    setState(() => _predicting = true);
+    // Rekomendasi dari model AI di server (top 3, sudah disaring altitude).
+    final result = await _predictionService.predict({
+      'N': s.n,
+      'P': s.p,
+      'K': s.k,
+      'temperature': s.temperature,
+      'humidity': s.humidity,
+      'pH': s.pH,
+      'altitude': s.altitude,
+      'ec': s.ec,
     });
+    if (!mounted) return;
+    final ok = result != null && result.topCrops.isNotEmpty;
+    setState(() {
+      _predicting = false;
+      if (ok) {
+        _recommendation = result;
+        _recommendationBasis = s;
+      }
+    });
+    if (!ok) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Rekomendasi belum bisa diambil dari model AI. Coba lagi, atau login ulang.')));
+      return;
+    }
     _openRecommendation();
   }
 

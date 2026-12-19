@@ -19,8 +19,20 @@ app = FastAPI(title="SmartICAgro ML Service")
 model = None
 scaler = None
 labels = None
-feature_columns = ["N", "P", "K", "temperature", "humidity", "pH"]
+feature_columns = []  # diisi dari model saat startup
 altitude_df = None
+TOP_N = 3  # jumlah rekomendasi yang dikirim ke aplikasi
+
+# Nama fitur di model_tanaman.joblib -> nama field yang dikirim aplikasi/backend
+FEATURE_ALIASES = {
+    "soil_temperature": "temperature",
+    "soil_moisture": "humidity",
+    "soil_ec": "ec",
+    "soil_ph": "pH",
+    "nitrogen": "N",
+    "phosphorus": "P",
+    "potassium": "K",
+}
 
 # ======================================================
 # STARTUP EVENT TO LOAD MODEL ONCE
@@ -30,7 +42,7 @@ async def startup_event():
     global model, scaler, labels, altitude_df, feature_columns
     
     BASE_DIR = os.path.dirname(__file__)
-    MODEL_PATH = os.path.join(BASE_DIR, "models", "crop_model_bundle.joblib")
+    MODEL_PATH = os.path.join(BASE_DIR, "models", "model_tanaman.joblib")
     ALTITUDE_RULE_PATH = os.path.join(BASE_DIR, "data", "crop_altitude_rules.csv")
     
     print(f"[STARTUP] Loading ML model from {MODEL_PATH}")
@@ -38,8 +50,8 @@ async def startup_event():
         model_bundle = joblib.load(MODEL_PATH)
         model = model_bundle["model"]
         scaler = model_bundle["scaler"]
-        labels = model_bundle["labels"]
-        feature_columns = model_bundle.get("feature_columns", ["N", "P", "K", "temperature", "humidity", "pH"])
+        labels = [str(c) for c in model.classes_]
+        feature_columns = [FEATURE_ALIASES[name] for name in model_bundle["features"]]
         print("[STARTUP] Model loaded successfully")
     except Exception as e:
         print(f"[ERROR] Model load failed: {str(e)}")
@@ -82,6 +94,8 @@ def filter_by_altitude(top_crops, altitude):
         rule = altitude_df[altitude_df["crop"] == crop_name]
         
         if rule.empty:
+            # Belum ada aturan altitude untuk tanaman ini: jangan dibuang
+            filtered.append(item)
             continue
             
         min_alt = rule.iloc[0]["min_altitude"]
@@ -125,7 +139,7 @@ async def predict_crop(data: PredictRequest):
         proba = model.predict_proba(features_scaled)[0]
 
         # If altitude > 0, check more candidates for filtering
-        num_candidates = 15 if data.altitude > 0 else 5
+        num_candidates = 15 if data.altitude > 0 else TOP_N
         top_indices = np.argsort(proba)[::-1][:num_candidates]
         
         top_crops = [
@@ -138,9 +152,9 @@ async def predict_crop(data: PredictRequest):
 
         if data.altitude > 0:
             altitude_filtered = filter_by_altitude(top_crops, data.altitude)
-            final_crops = altitude_filtered[:5] if altitude_filtered else top_crops[:5]
+            final_crops = altitude_filtered[:TOP_N] if altitude_filtered else top_crops[:TOP_N]
         else:
-            final_crops = top_crops[:5]
+            final_crops = top_crops[:TOP_N]
 
         return {
             "status": "success",
