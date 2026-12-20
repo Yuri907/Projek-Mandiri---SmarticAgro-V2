@@ -38,6 +38,26 @@ class SensorService {
         .toList();
   }
 
+  /// Simpan satu pengukuran ke akun yang sedang login. true = tersimpan.
+  Future<bool> saveReading(SensorData data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token');
+      if (token == null || token.isEmpty) return false;
+      final response = await http
+          .post(
+            Uri.parse('${AppConstants.baseUrl}/api/sensor/history'),
+            headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
+            body: jsonEncode(data.toJson()),
+          )
+          .timeout(const Duration(seconds: 10));
+      return response.statusCode == 201;
+    } catch (e) {
+      print('Error saving reading: $e');
+      return false;
+    }
+  }
+
   Future<SensorData?> fetchLatestSensorData() async {
     try {
       final response = await http

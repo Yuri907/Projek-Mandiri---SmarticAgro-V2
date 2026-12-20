@@ -439,22 +439,31 @@ class _Notice {
     };
 
 class FlowHome extends StatefulWidget {
-  const FlowHome({super.key});
+  // Bisa diganti saat test; default memakai server sungguhan.
+  final SensorService? sensorService;
+  final PredictionService? predictionService;
+  final LiveSensorService? liveService;
+  const FlowHome({super.key, this.sensorService, this.predictionService, this.liveService});
 
   @override
   State<FlowHome> createState() => _FlowHomeState();
 }
 
 class _FlowHomeState extends State<FlowHome> {
-  final _sensorService = SensorService();
-  final _predictionService = PredictionService();
+  late final _sensorService = widget.sensorService ?? SensorService();
+  late final _predictionService = widget.predictionService ?? PredictionService();
 
   String _user = 'Pengguna';
   String _role = 'petani';
   int _tab = 0;
   List<Map<String, dynamic>> _records = [];
   bool _recordsLoading = true;
+
+  /// Pengukuran valid terakhir milik akun ini (null = belum pernah mengukur).
   SensorData? _sensor;
+  SensorData? _unsaved; // belum dikirim ke riwayat akun
+  DateTime? _savedAt;
+  double? _deviceTime; // waktu data alat yang terakhir diketahui
   PredictionResult? _recommendation;
   SensorData? _recommendationBasis;
   bool _loading = false;
@@ -465,8 +474,8 @@ class _FlowHomeState extends State<FlowHome> {
   final List<_Notice> _notices = [];
   int _unread = 0;
 
-  // Data real-time dari ESP32 (WebSocket). Tidak disimpan; data tersimpan tetap _sensor.
-  final _liveService = LiveSensorService();
+  // Data real-time dari ESP32 (WebSocket).
+  late final _liveService = widget.liveService ?? LiveSensorService();
   StreamSubscription<LiveReading>? _liveSub;
   LiveReading? _live;
   bool? _liveValid; // validitas data live sebelumnya, untuk notifikasi saat berubah
@@ -511,6 +520,7 @@ class _FlowHomeState extends State<FlowHome> {
     _liveSub = _liveService.readings.listen((r) {
       if (!mounted) return;
       setState(() => _live = r);
+      if (r.sensorsOk) _measured(r.data);
       // Beri tahu hanya saat status berubah (tidak tiap 5 detik).
       final check = checkReading(r.data);
       if (_liveValid != null && _liveValid != check.valid) {
@@ -549,6 +559,7 @@ class _FlowHomeState extends State<FlowHome> {
       _role = profile['success'] == true && data is Map && data['role'] == 'admin' ? 'admin' : 'petani';
       _records = parsed;
       _recordsLoading = false;
+      _sensor ??= _lastOfAccount(parsed, data is Map ? data['id'] : null);
     });
   }
 
@@ -557,10 +568,43 @@ class _FlowHomeState extends State<FlowHome> {
     setState(() => _loading = true);
     final latest = await _sensorService.fetchLatestSensorData();
     if (!mounted) return;
-    setState(() {
-      _loading = false;
-      if (latest != null) _sensor = latest;
-    });
+    setState(() => _loading = false);
+    if (latest != null) {
+      // Data yang sudah ada sebelum aplikasi dibuka bukan pengukuran akun ini.
+      final isNew = _deviceTime != null && latest.timestamp > _deviceTime!;
+      _deviceTime = latest.timestamp;
+      if (isNew && !_liveFresh) _measured(latest);
+    }
+    // Riwayat akun cukup diisi sekali per menit, bukan tiap 5 detik.
+    if (_savedAt == null || DateTime.now().difference(_savedAt!) >= const Duration(minutes: 1)) _saveUnsaved();
+  }
+
+  /// Pembacaan alat selama akun ini membuka aplikasi = pengukuran akun ini.
+  void _measured(SensorData d) {
+    if (!checkReading(d).valid) return;
+    setState(() => _sensor = _unsaved = d);
+    if (_savedAt == null) _saveUnsaved();
+  }
+
+  Future<void> _saveUnsaved() async {
+    final d = _unsaved;
+    if (d == null) return;
+    _unsaved = null;
+    _savedAt = DateTime.now();
+    if (!await _sensorService.saveReading(d)) _unsaved ??= d; // gagal: coba lagi nanti
+  }
+
+  /// Pengukuran terakhir milik akun ini. Admin juga menerima data akun lain
+  /// dan data alat, jadi harus disaring.
+  static SensorData? _lastOfAccount(List<Map<String, dynamic>> records, Object? userId) {
+    (DateTime, Map<String, dynamic>)? last;
+    for (final x in records) {
+      final mine = x['source'] == 'account' && (userId == null ? x['account_username'] == null : '${x['user_id']}' == '$userId');
+      final t = DateTime.tryParse('${x['created_at'] ?? ''}')?.toLocal();
+      if (!mine || t == null) continue;
+      if (last == null || t.isAfter(last.$1)) last = (t, x);
+    }
+    return last == null ? null : _HistoryViewState._toSensor(last.$2, last.$1);
   }
 
   Future<void> _analyze() async {
@@ -568,6 +612,7 @@ class _FlowHomeState extends State<FlowHome> {
     // Analisis memakai angka yang sedang tampil: data live jika mengalir dan sensor terbaca.
     final s = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
     if (s == null) return;
+    _saveUnsaved();
     setState(() => _predicting = true);
     // Rekomendasi dari model AI di server (top 3, sudah disaring altitude).
     final result = await _predictionService.predict({
@@ -597,6 +642,12 @@ class _FlowHomeState extends State<FlowHome> {
     }
     _openRecommendation();
   }
+
+  /// "Analisis ulang": kembali ke kartu awal dengan tombol Analisis Tanah.
+  void _resetRecommendation() => setState(() {
+        _recommendation = null;
+        _recommendationBasis = null;
+      });
 
   void _openRecommendation() {
     final r = _recommendation, b = _recommendationBasis;
@@ -802,6 +853,7 @@ class _FlowHomeState extends State<FlowHome> {
       ]),
     );
     if (logout == true) {
+      await _saveUnsaved().timeout(const Duration(seconds: 3), onTimeout: () {});
       await AuthService().logout();
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const FlowWelcome()), (_) => false);
@@ -838,10 +890,11 @@ class _FlowHomeState extends State<FlowHome> {
   // ── Home ──────────────────────────────────────────────────────────────────
 
   Widget _home() {
-    // Tampilkan data live jika sedang mengalir; kalau tidak, data tersimpan terakhir.
+    // Tampilkan data live jika sedang mengalir; kalau tidak, pengukuran terakhir akun ini.
     final streaming = _liveFresh;
-    final s = streaming ? _live!.data : _sensor;
-    final check = s == null ? null : checkReading(s);
+    final measured = streaming ? _live!.data : _sensor;
+    final s = measured ?? _noReading; // belum pernah mengukur: semua 0
+    final check = checkReading(s);
     return RefreshIndicator(
       onRefresh: () async {
         await _refreshSensor();
@@ -861,7 +914,7 @@ class _FlowHomeState extends State<FlowHome> {
               _GlassIconButton(
                 tooltip: 'Notifikasi',
                 icon: Icons.notifications_none_rounded,
-                badge: _unread > 0 || (check != null && !check.valid),
+                badge: _unread > 0 || (measured != null && !check.valid),
                 onTap: _notifications,
               ),
               const SizedBox(width: 8),
@@ -884,24 +937,25 @@ class _FlowHomeState extends State<FlowHome> {
             ]),
           ),
           const SizedBox(height: 16),
-          if (s == null && _loading)
+          if (measured == null && _recordsLoading)
             const _LoadingCard()
-          else if (s == null)
-            FadeSlideIn(child: _EmptySensorCard(onRetry: _refreshSensor))
           else ...[
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 120),
-              child: _FieldCard(data: s, live: !_loading, streaming: streaming, onTap: () => _openDetail(s)),
-            ),
+            if (measured == null)
+              FadeSlideIn(child: _EmptySensorCard(onRetry: _refreshSensor))
+            else
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 120),
+                child: _FieldCard(data: s, live: !_loading, streaming: streaming, onTap: () => _openDetail(s)),
+              ),
             const SizedBox(height: 22),
             FadeSlideIn(
               delay: const Duration(milliseconds: 180),
               child: SectionHeader(
                 title: 'Kondisi Tanah',
-                trailing: TextButton(onPressed: () => _openDetail(s), child: const Text('Lihat Detail')),
+                trailing: measured == null ? null : TextButton(onPressed: () => _openDetail(s), child: const Text('Lihat Detail')),
               ),
             ),
-            if (!check!.valid) ...[FadeSlideIn(child: WarningBanner(check: check)), const SizedBox(height: 12)],
+            if (measured != null && !check.valid) ...[FadeSlideIn(child: WarningBanner(check: check)), const SizedBox(height: 12)],
             // Grid adaptif: 2 kolom di HP sangat kecil, 3 kolom selebihnya.
             // Tinggi kartu tetap (ikut skala teks), jadi isi tidak terpotong.
             LayoutBuilder(builder: (context, c) => GridView(
@@ -937,6 +991,7 @@ class _FlowHomeState extends State<FlowHome> {
                 busy: _predicting,
                 check: check,
                 onAnalyze: _analyze,
+                onReset: _resetRecommendation,
                 onOpen: _openRecommendation,
               ),
             ),
@@ -1190,6 +1245,9 @@ class _LoadingCard extends StatelessWidget {
       );
 }
 
+/// Nilai 0 untuk akun yang belum pernah mengukur.
+final _noReading = SensorData.fromJson(const {});
+
 class _EmptySensorCard extends StatelessWidget {
   final VoidCallback onRetry;
   const _EmptySensorCard({required this.onRetry});
@@ -1232,8 +1290,9 @@ class _RecommendationTeaser extends StatelessWidget {
   final bool busy;
   final DataCheck check;
   final VoidCallback onAnalyze;
+  final VoidCallback onReset;
   final VoidCallback onOpen;
-  const _RecommendationTeaser({required this.result, required this.busy, required this.check, required this.onAnalyze, required this.onOpen});
+  const _RecommendationTeaser({required this.result, required this.busy, required this.check, required this.onAnalyze, required this.onReset, required this.onOpen});
 
   @override
   Widget build(BuildContext context) {
@@ -1282,8 +1341,8 @@ class _RecommendationTeaser extends StatelessWidget {
       Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(
-          onPressed: busy || !check.valid ? null : onAnalyze,
-          icon: busy ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh_rounded, size: 18),
+          onPressed: onReset,
+          icon: const Icon(Icons.refresh_rounded, size: 18),
           label: const Text('Analisis ulang'),
         ),
       ),
