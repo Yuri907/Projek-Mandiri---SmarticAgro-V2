@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smartic/models/prediction_models.dart';
 import 'package:smartic/redesigned_mobile_flow.dart';
+import 'package:smartic/services/land_service.dart';
 import 'package:smartic/services/live_sensor_service.dart';
 import 'package:smartic/services/sensor_service.dart';
 import 'package:smartic/ui/smartic_theme.dart';
@@ -13,8 +14,9 @@ SensorData reading({double n = 41, double ec = 117, double time = 1000}) => Sens
     n: n, p: 52, k: 63, temperature: 28, humidity: 60, pH: 6, ec: ec, latitude: -5, longitude: 105,
     altitude: 120, satellites: 5, timestamp: time, mqttStatus: 'LIVE');
 
-Map<String, dynamic> row(double n, String time, {String source = 'account', String? username}) => {
+Map<String, dynamic> row(double n, String time, {String source = 'account', String? username, int? land}) => {
       'source': source, 'account_username': username, 'created_at': time, 'nitrogen': n, 'phosphorus': 2,
+      'land_id': land, 'land_name': land == null ? null : 'Lahan$land',
       'potassium': 3, 'temperature': 28, 'humidity': 60, 'ph': 6, 'ec': 100,
     };
 
@@ -23,6 +25,7 @@ class FakeSensor extends SensorService {
   SensorData? latest;
   bool saveOk = true;
   final saved = <SensorData>[];
+  final savedLand = <int?>[];
   FakeSensor([this.rows = const []]);
 
   @override
@@ -30,12 +33,20 @@ class FakeSensor extends SensorService {
   @override
   Future<SensorData?> fetchLatestSensorData() async => latest;
   @override
-  Future<bool> saveReading(SensorData data) async {
+  Future<bool> saveReading(SensorData data, {int? landId}) async {
     if (!saveOk) return false;
     saved.add(data);
+    savedLand.add(landId);
     rows = [row(data.n, DateTime.now().toIso8601String()), ...rows];
     return true;
   }
+}
+
+class FakeLand extends LandService {
+  final List<Land> lands;
+  FakeLand(this.lands);
+  @override
+  Future<List<Land>> load() async => lands;
 }
 
 class FakeLive extends LiveSensorService {
@@ -69,7 +80,7 @@ void main() {
     await t.pump(const Duration(seconds: 2));
   }
 
-  Future<void> open(WidgetTester t, FakeSensor sensor, {Size size = const Size(600, 2400)}) async {
+  Future<void> open(WidgetTester t, FakeSensor sensor, {Size size = const Size(600, 2400), List<Land> lands = const []}) async {
     SAFonts.enabled = false;
     SharedPreferences.setMockInitialValues({});
     t.view.physicalSize = size;
@@ -77,7 +88,7 @@ void main() {
     addTearDown(t.view.reset);
     live = FakeLive();
     prediction = FakePrediction();
-    await t.pumpWidget(MaterialApp(home: FlowHome(sensorService: sensor, liveService: live, predictionService: prediction)));
+    await t.pumpWidget(MaterialApp(home: FlowHome(sensorService: sensor, liveService: live, predictionService: prediction, landService: FakeLand(lands))));
     await settle(t);
   }
 
@@ -179,6 +190,30 @@ void main() {
     await settle(t);
     await t.tap(find.text('Riwayat Pengukuran'));
     await settle(t);
+    expect(find.textContaining('N 22'), findsOneWidget);
+  });
+
+  testWidgets('Lahan: pengukuran dicatat ke lahan aktif dan riwayat bisa difilter per lahan', (t) async {
+    final now = DateTime.now().toIso8601String();
+    final sensor = FakeSensor([row(11, now, land: 1), row(22, now, land: 2)]);
+    await open(t, sensor, lands: const [Land(1, 'Lahan1'), Land(2, 'Lahan2')]);
+    expect(find.text('Lahan: Lahan1'), findsOneWidget);
+
+    live.send(reading(n: 33));
+    await settle(t);
+    expect(sensor.savedLand.last, 1);
+
+    await t.tap(find.byIcon(Icons.history_rounded).last);
+    await settle(t);
+    await t.tap(find.text('Riwayat Pengukuran'));
+    await settle(t);
+    expect(find.text('Semua lahan'), findsOneWidget);
+    expect(find.textContaining('N 11'), findsOneWidget);
+    expect(find.textContaining('N 22'), findsOneWidget);
+
+    await t.tap(find.widgetWithText(ChoiceChip, 'Lahan2'));
+    await settle(t);
+    expect(find.textContaining('N 11'), findsNothing);
     expect(find.textContaining('N 22'), findsOneWidget);
   });
 }

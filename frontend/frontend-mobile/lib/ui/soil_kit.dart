@@ -988,6 +988,7 @@ class FieldInput extends StatefulWidget {
   final String? Function(String?)? validator;
   final Iterable<String>? autofill;
   final VoidCallback? onSubmit;
+  final String? helper;
   const FieldInput({
     super.key,
     required this.controller,
@@ -999,6 +1000,7 @@ class FieldInput extends StatefulWidget {
     this.validator,
     this.autofill,
     this.onSubmit,
+    this.helper,
   });
 
   @override
@@ -1021,6 +1023,8 @@ class _FieldInputState extends State<FieldInput> {
           onFieldSubmitted: widget.onSubmit == null ? null : (_) => widget.onSubmit!(),
           decoration: InputDecoration(
             labelText: widget.label,
+            helperText: widget.helper,
+            helperMaxLines: 2,
             prefixIcon: Icon(widget.icon, size: 20),
             suffixIcon: widget.secret
                 ? IconButton(

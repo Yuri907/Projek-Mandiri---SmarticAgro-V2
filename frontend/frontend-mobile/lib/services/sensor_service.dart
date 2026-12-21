@@ -39,7 +39,7 @@ class SensorService {
   }
 
   /// Simpan satu pengukuran ke akun yang sedang login. true = tersimpan.
-  Future<bool> saveReading(SensorData data) async {
+  Future<bool> saveReading(SensorData data, {int? landId}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('token');
@@ -48,7 +48,7 @@ class SensorService {
           .post(
             Uri.parse('${AppConstants.baseUrl}/api/sensor/history'),
             headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
-            body: jsonEncode(data.toJson()),
+            body: jsonEncode({...data.toJson(), if (landId != null) 'land_id': landId}),
           )
           .timeout(const Duration(seconds: 10));
       return response.statusCode == 201;

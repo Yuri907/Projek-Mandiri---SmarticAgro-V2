@@ -1,6 +1,7 @@
 const mqttService = require('../services/mqtt.service');
 const pool = require('../config/database.config');
 const legacyPool = require('../config/legacy-database.config');
+const landController = require('./land.controller');
 
 const accountIdFromRequest = (req) => Number(req.user?.id || req.user?.userId);
 
@@ -75,6 +76,16 @@ class SensorController {
                 [userId, ...values]
             );
 
+            // Lahan tempat pengukuran (opsional, harus milik akun ini).
+            const landId = await landController.ownedLandId(userId, body.land_id);
+            if (landId) {
+                await pool.query(
+                    'INSERT INTO sensor_data_lands (sensor_data_id, land_id) VALUES ($1, $2)',
+                    [result.rows[0].id, landId]
+                );
+                result.rows[0].land_id = landId;
+            }
+
             res.status(201).json({
                 status: 'success',
                 message: 'Pembacaan sensor tersimpan di histori akun.',
@@ -102,9 +113,13 @@ class SensorController {
             const isAdmin = account.rows[0].role === 'admin';
             if (!isAdmin) {
                 const result = await pool.query(
-                    `SELECT id, user_id, nitrogen, phosphorus, potassium, temperature, humidity,
-                            ph, ec, latitude, longitude, altitude, satellites, created_at
-                     FROM sensor_data WHERE user_id = $1 ORDER BY created_at DESC LIMIT 500`,
+                    `SELECT sensor_data.id, sensor_data.user_id, nitrogen, phosphorus, potassium, temperature,
+                            humidity, ph, ec, latitude, longitude, altitude, satellites, sensor_data.created_at,
+                            lands.id AS land_id, lands.name AS land_name
+                     FROM sensor_data
+                     LEFT JOIN sensor_data_lands ON sensor_data_lands.sensor_data_id = sensor_data.id
+                     LEFT JOIN lands ON lands.id = sensor_data_lands.land_id
+                     WHERE sensor_data.user_id = $1 ORDER BY sensor_data.created_at DESC LIMIT 500`,
                     [userId]
                 );
 
@@ -121,9 +136,12 @@ class SensorController {
                     `SELECT sensor_data.id, sensor_data.user_id, users.username AS account_username,
                             nitrogen, phosphorus, potassium, temperature, humidity, ph, ec,
                             latitude, longitude, altitude, satellites,
-                            sensor_data.created_at AS created_at
+                            sensor_data.created_at AS created_at,
+                            lands.id AS land_id, lands.name AS land_name
                      FROM sensor_data
                      LEFT JOIN users ON users.id = sensor_data.user_id
+                     LEFT JOIN sensor_data_lands ON sensor_data_lands.sensor_data_id = sensor_data.id
+                     LEFT JOIN lands ON lands.id = sensor_data_lands.land_id
                      ORDER BY sensor_data.created_at DESC LIMIT 2000`
                 ),
                 legacyPool.query(

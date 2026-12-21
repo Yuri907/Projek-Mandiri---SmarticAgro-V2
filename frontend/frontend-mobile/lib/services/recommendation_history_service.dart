@@ -11,8 +11,10 @@ class RecommendationRecord {
   final DateTime time;
   final PredictionResult result;
   final SensorData basis;
+  final int? landId;
+  final String? landName;
 
-  RecommendationRecord({required this.time, required this.result, required this.basis});
+  RecommendationRecord({required this.time, required this.result, required this.basis, this.landId, this.landName});
 
   Map<String, dynamic> toJson() => {
         'time': time.toIso8601String(),
@@ -20,12 +22,16 @@ class RecommendationRecord {
         'confidence': result.confidence,
         'top_crops': [for (final c in result.topCrops) {'crop': c.crop, 'probability': c.probability}],
         'basis': basis.toJson(),
+        if (landId != null) 'land_id': landId,
+        if (landName != null) 'land_name': landName,
       };
 
   factory RecommendationRecord.fromJson(Map<String, dynamic> j) => RecommendationRecord(
         time: DateTime.parse(j['time']).toLocal(),
         result: PredictionResult.fromJson(j),
         basis: SensorData.fromJson(Map<String, dynamic>.from(j['basis'])),
+        landId: (j['land_id'] as num?)?.toInt(),
+        landName: j['land_name'] as String?,
       );
 }
 

@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const userModel = require('../models/user.model');
 const authConfig = require('../config/auth.config');
 const emailService = require('../services/email.service');
+const landController = require('./land.controller');
 
 class AuthController {
     async register(req, res) {
@@ -35,6 +36,15 @@ class AuthController {
                 });
             }
 
+            // Data lahan saat registrasi (FR-11). Opsional agar klien lama tetap bisa daftar.
+            const landName = landController.cleanName(req.body.land_name);
+            if (landName.length > landController.MAX_NAME) {
+                return res.status(400).json({
+                    status: 'error',
+                    message: `Nama lahan maksimal ${landController.MAX_NAME} karakter`
+                });
+            }
+
             // Cek apakah email sudah terdaftar
             const existingEmail = await userModel.findByEmail(email);
             if (existingEmail) {
@@ -59,6 +69,16 @@ class AuthController {
             // Simpan user ke database
             const newUser = await userModel.create(username, email, hashedPassword);
 
+            let land = null;
+            if (landName) {
+                try {
+                    land = await landController.insert(newUser.id, landName);
+                } catch (landError) {
+                    // Akun tetap dibuat; lahan bisa ditambah lagi dari aplikasi.
+                    console.error('Register land error:', landError.message);
+                }
+            }
+
             // Generate JWT token
             const token = jwt.sign(
                 { id: newUser.id, username: newUser.username, email: newUser.email, role: newUser.role || 'petani' },
@@ -77,6 +97,7 @@ class AuthController {
                         role: newUser.role || 'petani',
                         created_at: newUser.created_at
                     },
+                    land: land,
                     token: token
                 }
             });

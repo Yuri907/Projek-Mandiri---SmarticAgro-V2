@@ -44,7 +44,7 @@ class AuthService {
   }
 
   Future<Map<String, dynamic>> register(
-      String username, String email, String password) async {
+      String username, String email, String password, {String? landName}) async {
     try {
       final response = await http.post(
         Uri.parse(ApiConfig.register),
@@ -53,6 +53,7 @@ class AuthService {
           'username': username,
           'email': email,
           'password': password,
+          if (landName != null && landName.isNotEmpty) 'land_name': landName,
         }),
       );
 

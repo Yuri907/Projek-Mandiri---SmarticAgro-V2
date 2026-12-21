@@ -9,6 +9,7 @@ import 'models/prediction_models.dart';
 import 'pages/forgot_password_page.dart';
 import 'platform/pwa_install.dart';
 import 'services/auth_service.dart';
+import 'services/land_service.dart';
 import 'services/live_sensor_service.dart';
 import 'services/recommendation_history_service.dart';
 import 'services/sensor_service.dart';
@@ -340,6 +341,7 @@ class FlowRegister extends StatefulWidget {
 class _FlowRegisterState extends State<FlowRegister> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
+  final _land = TextEditingController();
   final _email = TextEditingController();
   final _pass = TextEditingController();
   final _confirm = TextEditingController();
@@ -347,7 +349,7 @@ class _FlowRegisterState extends State<FlowRegister> {
 
   @override
   void dispose() {
-    for (final c in [_name, _email, _pass, _confirm]) {
+    for (final c in [_name, _land, _email, _pass, _confirm]) {
       c.dispose();
     }
     super.dispose();
@@ -357,7 +359,7 @@ class _FlowRegisterState extends State<FlowRegister> {
     if (!_form.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
-    final r = await AuthService().register(_name.text.trim(), _email.text.trim(), _pass.text);
+    final r = await AuthService().register(_name.text.trim(), _email.text.trim(), _pass.text, landName: _land.text.trim());
     if (!mounted) return;
     setState(() => _busy = false);
     if (r['success'] == true) {
@@ -381,6 +383,17 @@ class _FlowRegisterState extends State<FlowRegister> {
                 icon: Icons.person_outline_rounded,
                 validator: (v) => _required(v, 'Nama'),
                 autofill: const [AutofillHints.name],
+              ),
+              FieldInput(
+                controller: _land,
+                label: 'Nama lahan',
+                icon: Icons.place_outlined,
+                helper: 'Contoh: Pekarangan rumah. Lahan lain bisa ditambah nanti.',
+                validator: (v) {
+                  final t = v?.trim() ?? '';
+                  if (t.isEmpty) return 'Nama lahan harus diisi';
+                  return t.length > 60 ? 'Maksimal 60 karakter' : null;
+                },
               ),
               FieldInput(
                 controller: _email,
@@ -444,7 +457,8 @@ class FlowHome extends StatefulWidget {
   final SensorService? sensorService;
   final PredictionService? predictionService;
   final LiveSensorService? liveService;
-  const FlowHome({super.key, this.sensorService, this.predictionService, this.liveService});
+  final LandService? landService;
+  const FlowHome({super.key, this.sensorService, this.predictionService, this.liveService, this.landService});
 
   @override
   State<FlowHome> createState() => _FlowHomeState();
@@ -462,6 +476,17 @@ class _FlowHomeState extends State<FlowHome> {
   Object? _userId;
   final _recHistoryService = RecommendationHistoryService();
   List<RecommendationRecord> _recHistory = [];
+
+  /// Lahan akun. Pengukuran & rekomendasi baru dicatat ke lahan aktif.
+  late final _landService = widget.landService ?? LandService();
+  List<Land> _lands = [];
+  int? _landId;
+  Land? get _activeLand {
+    for (final l in _lands) {
+      if (l.id == _landId) return l;
+    }
+    return null;
+  }
 
   /// Pengukuran valid terakhir milik akun ini (null = belum pernah mengukur).
   SensorData? _sensor;
@@ -567,6 +592,104 @@ class _FlowHomeState extends State<FlowHome> {
     });
     final recs = await _recHistoryService.load(_userId);
     if (mounted) setState(() => _recHistory = recs);
+    await _loadLands();
+  }
+
+  Future<void> _loadLands() async {
+    final lands = await _landService.load();
+    final saved = await _landService.activeId(_userId);
+    if (!mounted) return;
+    setState(() {
+      _lands = lands;
+      _landId = lands.any((l) => l.id == saved) ? saved : (lands.isEmpty ? null : lands.first.id);
+    });
+  }
+
+  Future<void> _chooseLand(Land l) async {
+    setState(() => _landId = l.id);
+    await _landService.setActive(_userId, l.id);
+  }
+
+  /// Pilih lahan aktif atau tambah lahan baru.
+  void _landSheet() {
+    final name = TextEditingController();
+    String? error;
+    bool busy = false;
+    showGlassSheet<void>(
+      context,
+      (c) => StatefulBuilder(
+        builder: (c, setSheet) {
+          Future<void> add() async {
+            final t = name.text.trim();
+            if (t.isEmpty) {
+              setSheet(() => error = 'Isi nama lahan dulu');
+              return;
+            }
+            setSheet(() {
+              busy = true;
+              error = null;
+            });
+            final (land, message) = await _landService.add(t);
+            if (land == null) {
+              setSheet(() {
+                busy = false;
+                error = message;
+              });
+              return;
+            }
+            setState(() => _lands = [..._lands, land]);
+            await _chooseLand(land);
+            if (c.mounted) Navigator.pop(c);
+          }
+
+          return SingleChildScrollView(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Pilih Lahan', style: Theme.of(c).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              const Text('Pengukuran dan rekomendasi baru akan dicatat ke lahan yang dipilih.', style: TextStyle(color: SA.muted)),
+              const SizedBox(height: 14),
+              for (final l in _lands)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Panel(
+                    radius: 16,
+                    tint: l.id == _landId ? SA.a(SA.mint, .7) : null,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    onTap: () {
+                      _chooseLand(l);
+                      Navigator.pop(c);
+                    },
+                    child: Row(children: [
+                      const Icon(Icons.place_rounded, color: SA.forest, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(l.name, style: const TextStyle(fontWeight: FontWeight.w600))),
+                      if (l.id == _landId) const Icon(Icons.check_circle_rounded, color: SA.ok),
+                    ]),
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Text(_lands.isEmpty ? 'Tambah lahan pertama' : 'Tambah lahan lain', style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              TextField(
+                controller: name,
+                maxLength: 60,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => add(),
+                decoration: InputDecoration(
+                  hintText: 'Contoh: Kebun belakang',
+                  prefixIcon: const Icon(Icons.add_location_alt_outlined, size: 20),
+                  errorText: error,
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: 10),
+              PrimaryButton(label: 'Simpan Lahan', busy: busy, onPressed: add),
+            ]),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _refreshSensor() async {
@@ -596,7 +719,7 @@ class _FlowHomeState extends State<FlowHome> {
     final d = _unsaved;
     if (d == null) return;
     _unsaved = null;
-    if (!await _sensorService.saveReading(d)) _unsaved ??= d; // gagal: coba lagi nanti
+    if (!await _sensorService.saveReading(d, landId: _landId)) _unsaved ??= d; // gagal: coba lagi nanti
   }
 
   /// Pengukuran terakhir milik akun ini. Admin juga menerima data akun lain
@@ -640,7 +763,13 @@ class _FlowHomeState extends State<FlowHome> {
       }
     });
     if (ok) {
-      final recs = await _recHistoryService.add(_userId, RecommendationRecord(time: DateTime.now(), result: result, basis: s));
+      final recs = await _recHistoryService.add(_userId, RecommendationRecord(
+        time: DateTime.now(),
+        result: result,
+        basis: s,
+        landId: _activeLand?.id,
+        landName: _activeLand?.name,
+      ));
       if (mounted) setState(() => _recHistory = recs);
     }
     if (!mounted) return;
@@ -947,6 +1076,8 @@ class _FlowHomeState extends State<FlowHome> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${greeting()},', style: const TextStyle(color: SA.muted, fontSize: 15)),
               Text(_user, style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 8),
+              _LandPill(land: _activeLand, onTap: _landSheet),
             ]),
           ),
           const SizedBox(height: 16),
@@ -1019,11 +1150,49 @@ class _FlowHomeState extends State<FlowHome> {
   Widget _history() => _HistoryView(
         records: _records,
         recommendations: _recHistory,
+        lands: _lands,
         onOpenRecommendation: _openPastRecommendation,
         loading: _recordsLoading,
         onRefresh: _loadProfileAndHistory,
         onOpen: _openDetail,
         onGoHome: () => setState(() => _tab = 0),
+      );
+}
+
+/// Lahan aktif di Home. Ketuk untuk ganti atau tambah lahan.
+class _LandPill extends StatelessWidget {
+  final Land? land;
+  final VoidCallback onTap;
+  const _LandPill({required this.land, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: Pressable(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+            decoration: BoxDecoration(
+              color: SA.a(Colors.white, .6),
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: SA.a(Colors.white, .9)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(land == null ? Icons.add_location_alt_outlined : Icons.place_rounded, size: 16, color: SA.forest),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: Text(
+                  land == null ? 'Tambah lahan' : 'Lahan: ${land!.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600, color: SA.forest, fontSize: 13),
+                ),
+              ),
+              const Icon(Icons.expand_more_rounded, size: 18, color: SA.forest),
+            ]),
+          ),
+        ),
       );
 }
 
@@ -1549,6 +1718,7 @@ enum _HistoryKind { recommendation, measurement }
 class _HistoryView extends StatefulWidget {
   final List<Map<String, dynamic>> records;
   final List<RecommendationRecord> recommendations;
+  final List<Land> lands;
   final ValueChanged<RecommendationRecord> onOpenRecommendation;
   final bool loading;
   final Future<void> Function() onRefresh;
@@ -1557,6 +1727,7 @@ class _HistoryView extends StatefulWidget {
   const _HistoryView({
     required this.records,
     required this.recommendations,
+    required this.lands,
     required this.onOpenRecommendation,
     required this.loading,
     required this.onRefresh,
@@ -1572,6 +1743,11 @@ class _HistoryViewState extends State<_HistoryView> {
   _HistoryKind? _kind; // null = halaman pilihan riwayat
   _Range _range = _Range.all;
   bool _validOnly = false;
+  int? _landFilter; // null = semua lahan
+
+  /// Filter lahan hanya muncul jika akun punya lebih dari satu lahan.
+  bool get _multiLand => widget.lands.length > 1;
+  bool _inLand(Object? landId) => !_multiLand || _landFilter == null || '$landId' == '$_landFilter';
 
   static double _n(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
 
@@ -1621,6 +1797,7 @@ class _HistoryViewState extends State<_HistoryView> {
   void _open(_HistoryKind k) => setState(() {
         _kind = k;
         _range = _Range.all;
+        _landFilter = null;
       });
 
   @override
@@ -1688,14 +1865,48 @@ class _HistoryViewState extends State<_HistoryView> {
         ]),
       );
 
-  Widget _chips() => SizedBox(
-        height: 58,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
-          children: [_chip('Semua', _Range.all), _chip('Hari ini', _Range.today), _chip('7 hari', _Range.week)],
+  Widget _chips() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_multiLand)
+          SizedBox(
+            height: 52,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+              children: [
+                _landChip('Semua lahan', null),
+                for (final l in widget.lands) _landChip(l.name, l.id),
+              ],
+            ),
+          ),
+        SizedBox(
+          height: 58,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
+            children: [_chip('Semua', _Range.all), _chip('Hari ini', _Range.today), _chip('7 hari', _Range.week)],
+          ),
         ),
-      );
+      ]);
+
+  Widget _landChip(String label, int? id) {
+    final on = _landFilter == id;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        avatar: Icon(id == null ? Icons.layers_outlined : Icons.place_rounded, size: 16, color: on ? Colors.white : SA.forest),
+        label: Text(label),
+        selected: on,
+        showCheckmark: false,
+        onSelected: (_) => setState(() => _landFilter = id),
+        labelStyle: TextStyle(fontWeight: FontWeight.w600, color: on ? Colors.white : SA.forest),
+        selectedColor: SA.leaf,
+        backgroundColor: SA.a(SA.mint, .6),
+        side: BorderSide(color: on ? SA.leaf : SA.a(Colors.white, .9)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+    );
+  }
 
   Widget _empty(String title, String body) => ListView(padding: const EdgeInsets.all(18), children: [
         Panel(
@@ -1722,7 +1933,7 @@ class _HistoryViewState extends State<_HistoryView> {
       ]);
 
   Widget _recommendationList() {
-    final items = widget.recommendations.where((r) => _inRange(r.time)).toList()..sort((a, b) => b.time.compareTo(a.time));
+    final items = widget.recommendations.where((r) => _inRange(r.time) && _inLand(r.landId)).toList()..sort((a, b) => b.time.compareTo(a.time));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _header('Riwayat Rekomendasi'),
       _chips(),
@@ -1730,13 +1941,13 @@ class _HistoryViewState extends State<_HistoryView> {
         child: items.isEmpty
             ? _empty('Belum ada rekomendasi', 'Tekan Analisis Tanah di Home untuk mendapatkan rekomendasi tanaman.')
             : ListView.separated(
-                key: ValueKey('rec$_range'),
+                key: ValueKey('rec$_range$_landFilter'),
                 padding: EdgeInsets.fromLTRB(18, 4, 18, 110 + MediaQuery.of(context).padding.bottom),
                 itemCount: items.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 10),
                 itemBuilder: (_, i) => FadeSlideIn(
                   delay: Duration(milliseconds: math.min(i, 8) * 50),
-                  child: _RecommendationTile(record: items[i], onTap: () => widget.onOpenRecommendation(items[i])),
+                  child: _RecommendationTile(record: items[i], showLand: _multiLand, onTap: () => widget.onOpenRecommendation(items[i])),
                 ),
               ),
       ),
@@ -1747,14 +1958,15 @@ class _HistoryViewState extends State<_HistoryView> {
     final items = <(DateTime, SensorData, String)>[];
     for (final x in widget.records) {
       final t = DateTime.tryParse('${x['created_at'] ?? ''}')?.toLocal();
-      if (t == null || !_inRange(t)) continue;
+      if (t == null || !_inRange(t) || !_inLand(x['land_id'])) continue;
       final d = _toSensor(x, t);
       if (_validOnly && !checkReading(d).valid) continue;
+      final land = x['land_name'] == null ? null : 'Lahan · ${x['land_name']}';
       final source = x['source'] == 'device'
           ? 'Data ESP32 · ${x['device_id'] ?? 'Sensor'}'
           : x['account_username'] != null
-              ? 'Akun · ${x['account_username']}'
-              : 'Histori akun';
+              ? ['Akun · ${x['account_username']}', if (land != null) land].join('   ')
+              : land ?? 'Histori akun';
       items.add((t, d, source));
     }
     items.sort((a, b) => b.$1.compareTo(a.$1));
@@ -1770,7 +1982,7 @@ class _HistoryViewState extends State<_HistoryView> {
               : items.isEmpty
                   ? _empty('Belum ada pengukuran', 'Setiap pembacaan dari alat akan tercatat otomatis di sini.')
                   : ListView.separated(
-                      key: ValueKey('$_range$_validOnly'),
+                      key: ValueKey('$_range$_validOnly$_landFilter'),
                       padding: EdgeInsets.fromLTRB(18, 4, 18, 110 + MediaQuery.of(context).padding.bottom),
                       itemCount: items.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -1806,8 +2018,9 @@ class _HistoryViewState extends State<_HistoryView> {
 
 class _RecommendationTile extends StatelessWidget {
   final RecommendationRecord record;
+  final bool showLand;
   final VoidCallback onTap;
-  const _RecommendationTile({required this.record, required this.onTap});
+  const _RecommendationTile({required this.record, required this.onTap, this.showLand = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1835,6 +2048,10 @@ class _RecommendationTile extends StatelessWidget {
             if (others.isNotEmpty) ...[
               const SizedBox(height: 3),
               Text(others, style: const TextStyle(fontSize: 12, color: SA.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+            if (showLand && record.landName != null) ...[
+              const SizedBox(height: 3),
+              Text('Lahan · ${record.landName}', style: const TextStyle(fontSize: 10.5, color: SA.forest, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
             ],
           ]),
         ),
