@@ -10,6 +10,7 @@ import 'pages/forgot_password_page.dart';
 import 'platform/pwa_install.dart';
 import 'services/auth_service.dart';
 import 'services/live_sensor_service.dart';
+import 'services/recommendation_history_service.dart';
 import 'services/sensor_service.dart';
 import 'ui/smartic_theme.dart';
 import 'ui/soil_kit.dart';
@@ -458,6 +459,9 @@ class _FlowHomeState extends State<FlowHome> {
   int _tab = 0;
   List<Map<String, dynamic>> _records = [];
   bool _recordsLoading = true;
+  Object? _userId;
+  final _recHistoryService = RecommendationHistoryService();
+  List<RecommendationRecord> _recHistory = [];
 
   /// Pengukuran valid terakhir milik akun ini (null = belum pernah mengukur).
   SensorData? _sensor;
@@ -559,7 +563,10 @@ class _FlowHomeState extends State<FlowHome> {
       _records = parsed;
       _recordsLoading = false;
       _sensor ??= _lastOfAccount(parsed, data is Map ? data['id'] : null);
+      if (data is Map) _userId = data['id'];
     });
+    final recs = await _recHistoryService.load(_userId);
+    if (mounted) setState(() => _recHistory = recs);
   }
 
   Future<void> _refreshSensor() async {
@@ -632,6 +639,11 @@ class _FlowHomeState extends State<FlowHome> {
         _recommendationBasis = s;
       }
     });
+    if (ok) {
+      final recs = await _recHistoryService.add(_userId, RecommendationRecord(time: DateTime.now(), result: result, basis: s));
+      if (mounted) setState(() => _recHistory = recs);
+    }
+    if (!mounted) return;
     if (!ok) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -652,6 +664,9 @@ class _FlowHomeState extends State<FlowHome> {
     if (r == null || b == null) return;
     Navigator.push(context, MaterialPageRoute(builder: (_) => FlowRecommendation(result: r, basis: b)));
   }
+
+  void _openPastRecommendation(RecommendationRecord r) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => FlowRecommendation(result: r.result, basis: r.basis)));
 
   void _openDetail(SensorData d) => Navigator.push(context, MaterialPageRoute(builder: (_) => FlowSoilDetail(data: d)));
 
@@ -1003,6 +1018,8 @@ class _FlowHomeState extends State<FlowHome> {
 
   Widget _history() => _HistoryView(
         records: _records,
+        recommendations: _recHistory,
+        onOpenRecommendation: _openPastRecommendation,
         loading: _recordsLoading,
         onRefresh: _loadProfileAndHistory,
         onOpen: _openDetail,
@@ -1527,19 +1544,32 @@ class _GlassPage extends StatelessWidget {
 
 enum _Range { all, today, week }
 
+enum _HistoryKind { recommendation, measurement }
+
 class _HistoryView extends StatefulWidget {
   final List<Map<String, dynamic>> records;
+  final List<RecommendationRecord> recommendations;
+  final ValueChanged<RecommendationRecord> onOpenRecommendation;
   final bool loading;
   final Future<void> Function() onRefresh;
   final ValueChanged<SensorData> onOpen;
   final VoidCallback onGoHome;
-  const _HistoryView({required this.records, required this.loading, required this.onRefresh, required this.onOpen, required this.onGoHome});
+  const _HistoryView({
+    required this.records,
+    required this.recommendations,
+    required this.onOpenRecommendation,
+    required this.loading,
+    required this.onRefresh,
+    required this.onOpen,
+    required this.onGoHome,
+  });
 
   @override
   State<_HistoryView> createState() => _HistoryViewState();
 }
 
 class _HistoryViewState extends State<_HistoryView> {
+  _HistoryKind? _kind; // null = halaman pilihan riwayat
   _Range _range = _Range.all;
   bool _validOnly = false;
 
@@ -1580,16 +1610,144 @@ class _HistoryViewState extends State<_HistoryView> {
         ),
       );
 
-  @override
-  Widget build(BuildContext context) {
+  bool _inRange(DateTime t) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    if (_range == _Range.today) return !t.isBefore(today);
+    if (_range == _Range.week) return !t.isBefore(today.subtract(const Duration(days: 6)));
+    return true;
+  }
+
+  void _open(_HistoryKind k) => setState(() {
+        _kind = k;
+        _range = _Range.all;
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = _kind;
+    if (kind == null) return _menu();
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _kind = null);
+      },
+      child: kind == _HistoryKind.recommendation ? _recommendationList() : _measurementList(),
+    );
+  }
+
+  /// Halaman histori: pilih Riwayat Rekomendasi atau Riwayat Pengukuran.
+  Widget _menu() {
+    Widget option(_HistoryKind k, IconData icon, String title, String subtitle, int count) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Panel(
+            onTap: () => _open(k),
+            radius: 20,
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(color: SA.mint, borderRadius: BorderRadius.circular(16)),
+                child: Icon(icon, color: SA.forest, size: 26),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: const TextStyle(color: SA.muted, fontSize: 12.5)),
+                ]),
+              ),
+              Text('$count', style: numStyle(size: 16, color: SA.forest)),
+              const Icon(Icons.chevron_right_rounded, color: SA.muted),
+            ]),
+          ),
+        );
+    return RefreshIndicator(
+      onRefresh: widget.onRefresh,
+      child: ListView(padding: const EdgeInsets.fromLTRB(18, 14, 18, 110), children: [
+        Row(children: [
+          const Icon(Icons.calendar_month_rounded, color: SA.forest),
+          const SizedBox(width: 8),
+          Text('Riwayat', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 22)),
+        ]),
+        const SizedBox(height: 16),
+        option(_HistoryKind.recommendation, Icons.eco_rounded, 'Riwayat Rekomendasi', 'Hasil analisis tanaman sebelumnya', widget.recommendations.length),
+        option(_HistoryKind.measurement, Icons.sensors_rounded, 'Riwayat Pengukuran', 'Data sensor yang tercatat', widget.records.length),
+      ]),
+    );
+  }
+
+  Widget _header(String title, {Widget? action}) => Padding(
+        padding: const EdgeInsets.fromLTRB(6, 14, 8, 0),
+        child: Row(children: [
+          IconButton(tooltip: 'Kembali', icon: const Icon(Icons.arrow_back_rounded, color: SA.forest), onPressed: () => setState(() => _kind = null)),
+          Expanded(child: Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 22))),
+          if (action != null) ...[action, const SizedBox(width: 10)],
+        ]),
+      );
+
+  Widget _chips() => SizedBox(
+        height: 58,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
+          children: [_chip('Semua', _Range.all), _chip('Hari ini', _Range.today), _chip('7 hari', _Range.week)],
+        ),
+      );
+
+  Widget _empty(String title, String body) => ListView(padding: const EdgeInsets.all(18), children: [
+        Panel(
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            const SizedBox(height: 28),
+            Container(
+              width: 56,
+              height: 56,
+              decoration: const BoxDecoration(color: SA.mint, shape: BoxShape.circle),
+              child: const Icon(Icons.history_rounded, color: SA.forest, size: 28),
+            ),
+            const SizedBox(height: 12),
+            Text(title, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(body, textAlign: TextAlign.center, style: const TextStyle(color: SA.muted)),
+            ),
+            TextButton(onPressed: widget.onGoHome, child: const Text('Kembali ke Home')),
+            const SizedBox(height: 60, width: double.infinity, child: CustomPaint(painter: UrbanSproutsPainter())),
+          ]),
+        ),
+      ]);
+
+  Widget _recommendationList() {
+    final items = widget.recommendations.where((r) => _inRange(r.time)).toList()..sort((a, b) => b.time.compareTo(a.time));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _header('Riwayat Rekomendasi'),
+      _chips(),
+      Expanded(
+        child: items.isEmpty
+            ? _empty('Belum ada rekomendasi', 'Tekan Analisis Tanah di Home untuk mendapatkan rekomendasi tanaman.')
+            : ListView.separated(
+                key: ValueKey('rec$_range'),
+                padding: EdgeInsets.fromLTRB(18, 4, 18, 110 + MediaQuery.of(context).padding.bottom),
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (_, i) => FadeSlideIn(
+                  delay: Duration(milliseconds: math.min(i, 8) * 50),
+                  child: _RecommendationTile(record: items[i], onTap: () => widget.onOpenRecommendation(items[i])),
+                ),
+              ),
+      ),
+    ]);
+  }
+
+  Widget _measurementList() {
     final items = <(DateTime, SensorData, String)>[];
     for (final x in widget.records) {
       final t = DateTime.tryParse('${x['created_at'] ?? ''}')?.toLocal();
-      if (t == null) continue;
-      if (_range == _Range.today && t.isBefore(today)) continue;
-      if (_range == _Range.week && t.isBefore(today.subtract(const Duration(days: 6)))) continue;
+      if (t == null || !_inRange(t)) continue;
       final d = _toSensor(x, t);
       if (_validOnly && !checkReading(d).valid) continue;
       final source = x['source'] == 'device'
@@ -1602,53 +1760,15 @@ class _HistoryViewState extends State<_HistoryView> {
     items.sort((a, b) => b.$1.compareTo(a.$1));
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 8, 0),
-        child: Row(children: [
-          const Icon(Icons.calendar_month_rounded, color: SA.forest),
-          const SizedBox(width: 8),
-          Expanded(child: Text('Riwayat', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 22))),
-          _GlassIconButton(tooltip: 'Filter', icon: Icons.filter_alt_outlined, badge: _validOnly, onTap: _filterSheet),
-          const SizedBox(width: 10),
-        ]),
-      ),
-      SizedBox(
-        height: 58,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
-          children: [_chip('Semua', _Range.all), _chip('Hari ini', _Range.today), _chip('7 hari', _Range.week)],
-        ),
-      ),
+      _header('Riwayat Pengukuran', action: _GlassIconButton(tooltip: 'Filter', icon: Icons.filter_alt_outlined, badge: _validOnly, onTap: _filterSheet)),
+      _chips(),
       Expanded(
         child: RefreshIndicator(
           onRefresh: widget.onRefresh,
           child: widget.loading
               ? ListView(children: const [SizedBox(height: 120), Center(child: CircularProgressIndicator())])
               : items.isEmpty
-                  ? ListView(padding: const EdgeInsets.all(18), children: [
-                      Panel(
-                        padding: EdgeInsets.zero,
-                        child: Column(children: [
-                          const SizedBox(height: 28),
-                          Container(
-                            width: 56,
-                            height: 56,
-                            decoration: const BoxDecoration(color: SA.mint, shape: BoxShape.circle),
-                            child: const Icon(Icons.history_rounded, color: SA.forest, size: 28),
-                          ),
-                          const SizedBox(height: 12),
-                          Text('Belum ada pengukuran', style: Theme.of(context).textTheme.titleLarge),
-                          const SizedBox(height: 4),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 24),
-                            child: Text('Setiap pembacaan dari alat akan tercatat otomatis di sini.', textAlign: TextAlign.center, style: TextStyle(color: SA.muted)),
-                          ),
-                          TextButton(onPressed: widget.onGoHome, child: const Text('Kembali ke Home')),
-                          const SizedBox(height: 60, width: double.infinity, child: CustomPaint(painter: UrbanSproutsPainter())),
-                        ]),
-                      ),
-                    ])
+                  ? _empty('Belum ada pengukuran', 'Setiap pembacaan dari alat akan tercatat otomatis di sini.')
                   : ListView.separated(
                       key: ValueKey('$_range$_validOnly'),
                       padding: EdgeInsets.fromLTRB(18, 4, 18, 110 + MediaQuery.of(context).padding.bottom),
@@ -1680,6 +1800,46 @@ class _HistoryViewState extends State<_HistoryView> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
         padding: const EdgeInsets.symmetric(horizontal: 10),
       ),
+    );
+  }
+}
+
+class _RecommendationTile extends StatelessWidget {
+  final RecommendationRecord record;
+  final VoidCallback onTap;
+  const _RecommendationTile({required this.record, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final crops = record.result.topCrops;
+    final top = crops.first;
+    final others = crops.skip(1).take(2).map((c) => '${titleCase(c.crop)} ${fmt(c.probability)}%').join(' · ');
+    return Panel(
+      onTap: onTap,
+      radius: 18,
+      padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+      child: Row(children: [
+        const _CropBadge(size: 46),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text.rich(TextSpan(children: [
+              TextSpan(text: fmtDate(record.time), style: const TextStyle(fontWeight: FontWeight.w700, color: SA.forest)),
+              TextSpan(text: '   ${fmtTime(record.time)}', style: const TextStyle(color: SA.muted, fontSize: 12.5)),
+            ])),
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(child: Text(titleCase(top.crop), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis)),
+              Text('${fmt(top.probability)}%', style: numStyle(size: 14, color: SA.forest)),
+            ]),
+            if (others.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(others, style: const TextStyle(fontSize: 12, color: SA.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ]),
+        ),
+        const Icon(Icons.chevron_right_rounded, color: SA.muted),
+      ]),
     );
   }
 }

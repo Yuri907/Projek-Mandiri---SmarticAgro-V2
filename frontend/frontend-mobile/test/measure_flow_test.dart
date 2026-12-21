@@ -154,4 +154,31 @@ void main() {
     expect(find.text('Semangka'), findsNothing);
     expect(enabled(t, 'Analisis Tanah'), isTrue);
   });
+
+  testWidgets('Riwayat dipisah: rekomendasi dan pengukuran', (t) async {
+    await open(t, FakeSensor([row(22, DateTime.now().toIso8601String())]));
+    await t.tap(find.text('Analisis Tanah'));
+    await settle(t);
+    await settle(t);
+    await t.tap(find.byIcon(Icons.arrow_back_rounded));
+    await settle(t);
+    await t.tap(find.byIcon(Icons.history_rounded).last);
+    await settle(t);
+    expect(find.text('Riwayat Rekomendasi'), findsOneWidget);
+    expect(find.text('Riwayat Pengukuran'), findsOneWidget);
+
+    await t.tap(find.text('Riwayat Rekomendasi'));
+    await settle(t);
+    expect(find.text('Hari ini'), findsOneWidget);
+    expect(find.text('Semangka'), findsOneWidget);
+    await t.tap(find.text('7 hari'));
+    await settle(t);
+    expect(find.text('Semangka'), findsOneWidget);
+
+    await t.tap(find.byTooltip('Kembali'));
+    await settle(t);
+    await t.tap(find.text('Riwayat Pengukuran'));
+    await settle(t);
+    expect(find.textContaining('N 22'), findsOneWidget);
+  });
 }
