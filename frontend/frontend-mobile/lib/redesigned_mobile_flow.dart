@@ -481,6 +481,8 @@ class _FlowHomeState extends State<FlowHome> {
   late final _landService = widget.landService ?? LandService();
   List<Land> _lands = [];
   int? _landId;
+  int? _sensorLandId; // lahan asal angka yang sedang tampil di Home
+  int? _unsavedLandId;
   Land? get _activeLand {
     for (final l in _lands) {
       if (l.id == _landId) return l;
@@ -602,12 +604,25 @@ class _FlowHomeState extends State<FlowHome> {
     setState(() {
       _lands = lands;
       _landId = lands.any((l) => l.id == saved) ? saved : (lands.isEmpty ? null : lands.first.id);
+      // Home menampilkan pengukuran terakhir di lahan yang dipilih.
+      if (lands.isNotEmpty && (_sensor == null || _sensorLandId != _landId)) {
+        _sensor = _lastOfAccount(_records, _userId, landId: _landId);
+        _sensorLandId = _landId;
+      }
     });
   }
 
   Future<void> _chooseLand(Land l) async {
-    setState(() => _landId = l.id);
+    if (l.id == _landId) return;
+    setState(() {
+      _landId = l.id;
+      _sensor = _lastOfAccount(_records, _userId, landId: l.id);
+      _sensorLandId = null; // hitung ulang dari riwayat terbaru
+      _recommendation = null; // rekomendasi lahan sebelumnya tidak berlaku
+      _recommendationBasis = null;
+    });
     await _landService.setActive(_userId, l.id);
+    await _loadProfileAndHistory();
   }
 
   /// Pilih lahan aktif atau tambah lahan baru.
@@ -711,7 +726,10 @@ class _FlowHomeState extends State<FlowHome> {
   /// Pembacaan alat selama akun ini membuka aplikasi = pengukuran akun ini.
   void _measured(SensorData d) {
     if (!checkReading(d).valid) return;
-    setState(() => _sensor = _unsaved = d);
+    setState(() {
+      _sensor = _unsaved = d;
+      _sensorLandId = _unsavedLandId = _landId;
+    });
     _saveUnsaved(); // tiap data valid baru (alat mengirim tiap 5 detik)
   }
 
@@ -719,15 +737,24 @@ class _FlowHomeState extends State<FlowHome> {
     final d = _unsaved;
     if (d == null) return;
     _unsaved = null;
-    if (!await _sensorService.saveReading(d, landId: _landId)) _unsaved ??= d; // gagal: coba lagi nanti
+    final landId = _unsavedLandId;
+    _unsavedLandId = null;
+    if (!await _sensorService.saveReading(d, landId: landId)) {
+      // gagal: coba lagi nanti
+      _unsaved ??= d;
+      _unsavedLandId ??= landId;
+    }
   }
 
   /// Pengukuran terakhir milik akun ini. Admin juga menerima data akun lain
   /// dan data alat, jadi harus disaring.
-  static SensorData? _lastOfAccount(List<Map<String, dynamic>> records, Object? userId) {
+  /// Jika [landId] diisi, hanya pengukuran di lahan itu.
+  static SensorData? _lastOfAccount(List<Map<String, dynamic>> records, Object? userId, {int? landId}) {
     (DateTime, Map<String, dynamic>)? last;
     for (final x in records) {
-      final mine = x['source'] == 'account' && (userId == null ? x['account_username'] == null : '${x['user_id']}' == '$userId');
+      final mine = x['source'] == 'account' &&
+          (userId == null ? x['account_username'] == null : '${x['user_id']}' == '$userId') &&
+          (landId == null || '${x['land_id']}' == '$landId');
       final t = DateTime.tryParse('${x['created_at'] ?? ''}')?.toLocal();
       if (!mine || t == null) continue;
       if (last == null || t.isAfter(last.$1)) last = (t, x);

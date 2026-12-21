@@ -9,6 +9,7 @@ import 'package:smartic/services/land_service.dart';
 import 'package:smartic/services/live_sensor_service.dart';
 import 'package:smartic/services/sensor_service.dart';
 import 'package:smartic/ui/smartic_theme.dart';
+import 'package:smartic/ui/soil_kit.dart';
 
 SensorData reading({double n = 41, double ec = 117, double time = 1000}) => SensorData(
     n: n, p: 52, k: 63, temperature: 28, humidity: 60, pH: 6, ec: ec, latitude: -5, longitude: 105,
@@ -89,6 +90,12 @@ void main() {
     live = FakeLive();
     prediction = FakePrediction();
     await t.pumpWidget(MaterialApp(home: FlowHome(sensorService: sensor, liveService: live, predictionService: prediction, landService: FakeLand(lands))));
+    await settle(t);
+  }
+
+  Future<void> openLandSheet(WidgetTester t) async {
+    final pill = find.ancestor(of: find.byIcon(Icons.expand_more_rounded), matching: find.byType(Pressable));
+    t.widget<Pressable>(pill).onTap();
     await settle(t);
   }
 
@@ -215,5 +222,27 @@ void main() {
     await settle(t);
     expect(find.textContaining('N 11'), findsNothing);
     expect(find.textContaining('N 22'), findsOneWidget);
+  });
+
+  testWidgets('Home menampilkan pengukuran terakhir lahan yang dipilih', (t) async {
+    final now = DateTime.now();
+    final sensor = FakeSensor([
+      row(11, now.toIso8601String(), land: 1),
+      row(22, now.subtract(const Duration(hours: 1)).toIso8601String(), land: 2),
+    ]);
+    await open(t, sensor, lands: const [Land(1, 'Lahan1'), Land(2, 'Lahan2'), Land(3, 'Lahan3')]);
+    expect(find.text('11'), findsOneWidget);
+
+    await openLandSheet(t);
+    await t.tap(find.text('Lahan2'));
+    await settle(t);
+    expect(find.text('Lahan: Lahan2'), findsOneWidget);
+    expect(find.text('22'), findsOneWidget);
+    expect(find.text('11'), findsNothing);
+
+    await openLandSheet(t);
+    await t.tap(find.text('Lahan3'));
+    await settle(t);
+    expect(find.text('Belum ada pembacaan'), findsOneWidget);
   });
 }
