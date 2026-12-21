@@ -462,7 +462,6 @@ class _FlowHomeState extends State<FlowHome> {
   /// Pengukuran valid terakhir milik akun ini (null = belum pernah mengukur).
   SensorData? _sensor;
   SensorData? _unsaved; // belum dikirim ke riwayat akun
-  DateTime? _savedAt;
   double? _deviceTime; // waktu data alat yang terakhir diketahui
   PredictionResult? _recommendation;
   SensorData? _recommendationBasis;
@@ -575,22 +574,21 @@ class _FlowHomeState extends State<FlowHome> {
       _deviceTime = latest.timestamp;
       if (isNew && !_liveFresh) _measured(latest);
     }
-    // Riwayat akun cukup diisi sekali per menit, bukan tiap 5 detik.
-    if (_savedAt == null || DateTime.now().difference(_savedAt!) >= const Duration(minutes: 1)) _saveUnsaved();
+    // Coba lagi pengukuran yang sebelumnya gagal tersimpan.
+    _saveUnsaved();
   }
 
   /// Pembacaan alat selama akun ini membuka aplikasi = pengukuran akun ini.
   void _measured(SensorData d) {
     if (!checkReading(d).valid) return;
     setState(() => _sensor = _unsaved = d);
-    if (_savedAt == null) _saveUnsaved();
+    _saveUnsaved(); // tiap data valid baru (alat mengirim tiap 5 detik)
   }
 
   Future<void> _saveUnsaved() async {
     final d = _unsaved;
     if (d == null) return;
     _unsaved = null;
-    _savedAt = DateTime.now();
     if (!await _sensorService.saveReading(d)) _unsaved ??= d; // gagal: coba lagi nanti
   }
 

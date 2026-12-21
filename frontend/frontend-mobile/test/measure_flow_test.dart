@@ -109,7 +109,7 @@ void main() {
     }
   });
 
-  testWidgets('data alat tampil otomatis, tersimpan ke akun, tidak tiap 5 detik', (t) async {
+  testWidgets('data alat tampil otomatis dan tiap data valid tersimpan ke akun', (t) async {
     final sensor = FakeSensor();
     await open(t, sensor);
     live.send(reading(ec: 0));
@@ -124,7 +124,7 @@ void main() {
     }
     await settle(t);
     expect(find.text('42'), findsOneWidget);
-    expect(sensor.saved.length, 1);
+    expect(sensor.saved.length, 5);
   });
 
   testWidgets('tanpa live: data baru dari server tetap tampil', (t) async {
