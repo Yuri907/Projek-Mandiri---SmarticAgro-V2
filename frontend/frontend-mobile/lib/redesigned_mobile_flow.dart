@@ -1319,7 +1319,6 @@ class _RecommendationTeaser extends StatelessWidget {
       );
     }
     final top = r.topCrops.isNotEmpty ? r.topCrops.first : CropRecommendation(crop: r.crop, probability: r.confidence);
-    final fit = suitability(top.probability);
     return Column(children: [
       Panel(
         onTap: onOpen,
@@ -1331,7 +1330,7 @@ class _RecommendationTeaser extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(titleCase(top.crop), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 18)),
               const SizedBox(height: 2),
-              Text('${fit.label} untuk kondisi tanah saat ini', style: TextStyle(fontSize: 12.5, color: fit.color, fontWeight: FontWeight.w600)),
+              const Text('Pilihan utama', style: TextStyle(fontSize: 12.5, color: SA.muted, fontWeight: FontWeight.w600)),
             ]),
           ),
           Text('${fmt(top.probability)}%', style: numStyle(size: 16, color: SA.forest)),
@@ -1380,7 +1379,6 @@ class FlowRecommendation extends StatelessWidget {
   Widget build(BuildContext context) {
     final crops = result.topCrops.isNotEmpty ? result.topCrops : [CropRecommendation(crop: result.crop, probability: result.confidence)];
     final top = crops.first;
-    final fit = suitability(top.probability);
     final others = crops.skip(1).take(2).toList(); // tampil 3: utama + 2 alternatif
     final t = readingTime(basis);
 
@@ -1400,8 +1398,6 @@ class FlowRecommendation extends StatelessWidget {
                   Text('PILIHAN UTAMA', style: TextStyle(fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w600, color: SA.a(Colors.white, .7))),
                   const SizedBox(height: 2),
                   Text(titleCase(top.crop), style: SAFonts.text(const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white, height: 1.1))),
-                  const SizedBox(height: 10),
-                  StatusPill(label: fit.label, color: fit.color, background: Colors.white),
                 ]),
               ),
               const SizedBox(width: 12),
@@ -1453,9 +1449,7 @@ class FlowRecommendation extends StatelessWidget {
                           Expanded(child: Text(titleCase(others[i].crop), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
                           Text('${fmt(others[i].probability)}%', style: numStyle(size: 14, color: SA.forest)),
                         ]),
-                        const SizedBox(height: 4),
-                        Text(suitability(others[i].probability).label, style: TextStyle(fontSize: 12, color: suitability(others[i].probability).color, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         TweenAnimationBuilder<double>(
                           tween: Tween(begin: 0, end: (others[i].probability / 100).clamp(0.0, 1.0).toDouble()),
                           duration: Duration(milliseconds: 900 + i * 120),

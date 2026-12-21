@@ -143,9 +143,12 @@ void main() {
     await settle(t);
     await settle(t);
     expect(prediction.input!['N'], 22);
+    expect(find.text('50%'), findsWidgets);
+    expect(find.textContaining('Sesuai'), findsNothing);
     await t.tap(find.byIcon(Icons.arrow_back_rounded));
     await settle(t);
     expect(find.text('Semangka'), findsOneWidget);
+    expect(find.textContaining('Sesuai'), findsNothing);
     await t.tap(find.text('Analisis ulang'));
     await settle(t);
     expect(find.text('Semangka'), findsNothing);
