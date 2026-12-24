@@ -10,6 +10,15 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script>
+        // Sesi habis: API menjawab 401, arahkan kembali ke halaman login.
+        const originalFetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await originalFetch(...args);
+            if (response.status === 401) window.location.href = @json(route('login'));
+            return response;
+        };
+    </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     <style>
         body {
@@ -38,6 +47,8 @@
                 <span>Raw Data</span>
             </a>
         </nav>
+
+        @include('partials.logout')
     </header>
 
     <!-- Main Content Slot -->

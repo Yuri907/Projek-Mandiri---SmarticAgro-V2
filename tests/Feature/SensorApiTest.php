@@ -2,10 +2,20 @@
 
 namespace Tests\Feature;
 
+use Tests\Concerns\LogsIn;
 use Tests\TestCase;
 
 class SensorApiTest extends TestCase
 {
+    use LogsIn;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->logIn();
+    }
+
     /**
      * T-01: Demo mode runs with NO DB credentials.
      */

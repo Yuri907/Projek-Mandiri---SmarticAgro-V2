@@ -2,10 +2,20 @@
 
 namespace Tests\Feature;
 
+use Tests\Concerns\LogsIn;
 use Tests\TestCase;
 
 class SensorPagesTest extends TestCase
 {
+    use LogsIn;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->logIn();
+    }
+
     /**
      * T-01: Dashboard page loads successfully in demo mode.
      */
