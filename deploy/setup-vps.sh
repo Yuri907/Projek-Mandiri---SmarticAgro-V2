@@ -1,11 +1,13 @@
 #!/bin/bash
 # ==============================================================================
-# SMARTIC AGRO — Script Setup Native Nginx & Permissions (Port 58051)
+# SMARTIC AGRO — Script Setup Native Nginx & Permissions (Port 80/443)
 # Sangat ringan, tanpa Docker (hanya ~30MB RAM Nginx + PHP-FPM)
 # ==============================================================================
 set -e
 
-echo "🚀 Memulai konfigurasi SmarticAgro Map pada port 58051..."
+DOMAIN="smarticagro-v2.duckdns.org"
+
+echo "🚀 Memulai konfigurasi SmarticAgro Map untuk $DOMAIN..."
 
 # 1. Cek & Pasang PHP-FPM jika belum ada
 if ! dpkg -l | grep -q "php.*-fpm"; then
@@ -30,13 +32,19 @@ fi
 
 echo "📍 Socket PHP-FPM aktif: $PHP_SOCK"
 
-# 3. Pasang konfigurasi Nginx untuk port 58051
+# 3. Pasang konfigurasi Nginx 
 echo "📋 Menerapkan konfigurasi Nginx..."
-sudo cp deploy/nginx/smarticagro-map.conf /etc/nginx/sites-available/smarticagro-map.conf
+sudo cp deploy/nginx/smarticagro-map.conf /etc/nginx/sites-available/smarticagro
 if [ -n "$PHP_SOCK" ]; then
-    sudo sed -i "s|fastcgi_pass unix:.*|fastcgi_pass unix:$PHP_SOCK;|" /etc/nginx/sites-available/smarticagro-map.conf
+    sudo sed -i "s|fastcgi_pass unix:.*|fastcgi_pass unix:$PHP_SOCK;|" /etc/nginx/sites-available/smarticagro
 fi
-sudo ln -sf /etc/nginx/sites-available/smarticagro-map.conf /etc/nginx/sites-enabled/smarticagro-map.conf
+sudo ln -sf /etc/nginx/sites-available/smarticagro /etc/nginx/sites-enabled/smarticagro
+
+# Salinan di atas menimpa pengaturan HTTPS, jadi pasang lagi sertifikat yang sudah ada
+if sudo test -d "/etc/letsencrypt/live/$DOMAIN"; then
+    echo "🔒 Memasang kembali sertifikat HTTPS..."
+    sudo certbot install --nginx --cert-name "$DOMAIN" -d "$DOMAIN" --redirect --non-interactive
+fi
 
 # 4. Uji konfigurasi & reload Nginx
 echo "🔍 Menguji sintaks Nginx..."
@@ -44,10 +52,11 @@ sudo nginx -t
 echo "🔄 Me-reload Nginx..."
 sudo systemctl reload nginx
 
-# 5. Buka port 58051 pada firewall UFW (jika aktif)
+# 5. Buka port 80 dan 443 pada firewall UFW (jika aktif)
 if command -v ufw > /dev/null; then
-    echo "🛡️ Membuka port 58051 pada UFW firewall..."
-    sudo ufw allow 58051/tcp
+    echo "🛡️ Membuka port 80 dan 443 pada UFW firewall..."
+    sudo ufw allow 80/tcp
+    sudo ufw allow 443/tcp
 fi
 
 # 6. Berikan izin baca/tulis folder storage & cache (untuk CLI ubuntu dan Nginx www-data)
@@ -68,18 +77,16 @@ php artisan view:cache
 
 # 8. Verifikasi status endpoint lokal
 echo ""
-echo "🧪 Menguji koneksi lokal (curl localhost:58051)..."
-HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:58051 || true)
+echo "🧪 Menguji koneksi lokal (curl localhost:80)..."
+HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: $DOMAIN" http://127.0.0.1 || true)
 echo "HTTP Status Code: $HTTP_STATUS"
 
-if [ "$HTTP_STATUS" = "200" ]; then
-    echo "🎉 Sukses! Server merespons dengan HTTP 200 OK."
+if [ "$HTTP_STATUS" = "200" ] || [ "$HTTP_STATUS" = "301" ]; then
+    echo "🎉 Sukses! Server merespons dengan HTTP $HTTP_STATUS."
 else
     echo "ℹ️ Respons code: $HTTP_STATUS (cek /var/log/nginx/error.log jika masih ada kendala)"
 fi
 
-PUBLIC_IP=$(curl -fsS --max-time 2 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "<IP_VPS>")
-
 echo ""
 echo "✅ DEPLOYMENT BERHASIL!"
-echo "🌐 Buka di browser: http://${PUBLIC_IP}:58051"
+echo "🌐 Buka di browser: http://$DOMAIN"
