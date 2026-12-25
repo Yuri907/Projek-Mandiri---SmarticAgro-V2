@@ -2,7 +2,7 @@ class ApiConfig {
   // Production Server
   static const String baseUrl = '${String.fromEnvironment(
     'SMARTIC_API_URL',
-    defaultValue: 'http://43.173.30.155:5010',
+    defaultValue: 'https://smarticagro-v2.duckdns.org/backend',
   )}/api';
 
   // Development (Localhost)

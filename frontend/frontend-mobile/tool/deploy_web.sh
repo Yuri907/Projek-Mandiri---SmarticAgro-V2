@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Flutter web lalu pasang ke VPS: http://43.173.30.155/app/
+# Build Flutter web lalu pasang ke VPS: https://smarticagro-v2.duckdns.org/app/
 #
 # Pemakaian (Git Bash, dari folder mana saja):
 #   bash frontend/frontend-mobile/tool/deploy_web.sh
@@ -55,4 +55,4 @@ ssh -i "$KEY" "$HOST" "set -e
   rm -rf $DEST.old /tmp/smartic-web.tgz"
 rm build/web.tgz
 
-echo "Selesai: http://43.173.30.155/app/ (versi $V)"
+echo "Selesai: https://smarticagro-v2.duckdns.org/app/ (versi $V)"

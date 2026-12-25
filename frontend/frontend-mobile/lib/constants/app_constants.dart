@@ -34,7 +34,7 @@ class AppConstants {
   // Backend Smartic Agro yang berjalan di SumoPod.
   static const String baseUrl = String.fromEnvironment(
     'SMARTIC_API_URL',
-    defaultValue: 'http://43.173.30.155:5010',
+    defaultValue: 'https://smarticagro-v2.duckdns.org/backend',
   );
 
   // Development (Localhost)
@@ -44,7 +44,7 @@ class AppConstants {
   static const String predictUrl = '$baseUrl/api/prediction/predict';
   static const String monitoringApiUrl = String.fromEnvironment(
     'SMARTIC_MONITORING_API_URL',
-    defaultValue: 'http://43.173.30.155/api/v1/monitoring',
+    defaultValue: 'https://smarticagro-v2.duckdns.org/api/v1/monitoring',
   );
   static const String websocketUrl = baseUrl;
   static const Duration pollInterval = Duration(seconds: 5);

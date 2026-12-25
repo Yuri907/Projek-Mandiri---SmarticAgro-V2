@@ -48,8 +48,10 @@ class LiveSensorService {
 
   void start() {
     if (_socket != null) return;
+    // Pakai origin saja: path seperti /backend akan dianggap namespace oleh
+    // socket.io. Jalur /socket.io/ diteruskan nginx ke backend.
     final socket = io.io(
-      AppConstants.baseUrl,
+      Uri.parse(AppConstants.baseUrl).origin,
       io.OptionBuilder()
           .setTransports(['websocket'])
           .disableAutoConnect()

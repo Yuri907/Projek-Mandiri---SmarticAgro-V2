@@ -894,7 +894,7 @@ class _FlowHomeState extends State<FlowHome> {
     _installGuide();
   }
 
-  /// Relatif terhadap base href (/app/), jadi menjadi http://43.173.30.155/app/smartic-agro.apk.
+  /// Relatif terhadap base href (/app/), jadi menjadi https://smarticagro-v2.duckdns.org/app/smartic-agro.apk.
   static const _apkUrl = 'smartic-agro.apk';
 
   void _installGuide() {
