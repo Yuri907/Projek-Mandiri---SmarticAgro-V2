@@ -23,9 +23,14 @@ class LoginTest extends TestCase
 
     public function test_api_and_export_are_locked(): void
     {
-        foreach (['overview', 'points', 'measurements', 'measurements/1', 'exports?range=all&format=csv'] as $path) {
+        foreach (['points', 'measurements', 'measurements/1', 'exports?range=all&format=csv'] as $path) {
             $this->get('/api/v1/monitoring/'.$path)->assertStatus(401);
         }
+    }
+
+    public function test_overview_stays_open_for_the_mobile_app(): void
+    {
+        $this->getJson('/api/v1/monitoring/overview')->assertOk();
     }
 
     public function test_every_account_can_log_in_and_log_out(): void

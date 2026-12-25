@@ -15,9 +15,13 @@ use Illuminate\Support\Facades\Route;
 | No mutation (POST/PUT/PATCH/DELETE) allowed on sensor readings.
 */
 
+// overview sengaja tanpa login: dipakai aplikasi Flutter (/app) yang tidak punya sesi web.
+Route::get('v1/monitoring/overview', OverviewController::class)
+    ->middleware('throttle:120,1')
+    ->name('api.v1.monitoring.overview');
+
 Route::prefix('v1/monitoring')->middleware(['web', EnsureLoggedIn::class, 'throttle:120,1'])->group(function () {
-    Route::get('/overview', OverviewController::class)->name('api.v1.monitoring.overview');
-    Route::get('/points', MapPointController::class)->name('api.v1.monitoring.points');
+    Route::get('/points',MapPointController::class)->name('api.v1.monitoring.points');
     Route::get('/measurements', [MeasurementController::class, 'index'])->name('api.v1.monitoring.measurements.index');
     Route::get('/measurements/{record_key}', [MeasurementController::class, 'show'])->name('api.v1.monitoring.measurements.show');
 
