@@ -1183,7 +1183,7 @@ class _FlowHomeState extends State<FlowHome> {
                       value: Metrics.home[i].valueOrNull(s),
                       onTap: Metrics.home[i].valueOrNull(s) == null
                           ? null
-                          : () => showMetricSheet(context, Metrics.home[i], Metrics.home[i].valueOf(s), onSeeAll: () => _openDetail(s)),
+                          : () => showMetricSheet(context, Metrics.home[i], Metrics.home[i].valueOf(s)),
                     ),
                   ),
               ],
