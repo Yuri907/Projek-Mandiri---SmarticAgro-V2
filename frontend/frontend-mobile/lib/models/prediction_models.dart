@@ -14,6 +14,10 @@ class SensorData {
   final double timestamp;
   final String mqttStatus;
 
+  /// Suhu & kelembapan udara dari alat (null jika tidak ada, mis. data lama).
+  final double? airTemperature;
+  final double? airHumidity;
+
   SensorData({
     required this.n,
     required this.p,
@@ -28,6 +32,8 @@ class SensorData {
     required this.satellites,
     required this.timestamp,
     required this.mqttStatus,
+    this.airTemperature,
+    this.airHumidity,
   });
 
   factory SensorData.fromJson(Map<String, dynamic> json) {
@@ -45,6 +51,8 @@ class SensorData {
       satellites: (json['sat'] ?? 0).toInt(),
       timestamp: (json['timestamp'] ?? 0).toDouble(),
       mqttStatus: json['status_mqtt'] ?? 'UNKNOWN',
+      airTemperature: (json['air_temperature'] as num?)?.toDouble(),
+      airHumidity: (json['air_humidity'] as num?)?.toDouble(),
     );
   }
 
@@ -63,6 +71,8 @@ class SensorData {
       'sat': satellites,
       'timestamp': timestamp,
       'status_mqtt': mqttStatus,
+      if (airTemperature != null) 'air_temperature': airTemperature,
+      if (airHumidity != null) 'air_humidity': airHumidity,
     };
   }
 }

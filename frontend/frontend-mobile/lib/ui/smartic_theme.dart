@@ -56,6 +56,8 @@ class Tone {
   static const temp = Tone(Color(0xFFFBE4EC), Color(0xFFC2456E));
   static const moist = Tone(Color(0xFFDDF1F2), Color(0xFF22818A));
   static const ec = Tone(Color(0xFFECE5F8), Color(0xFF6E4FB0));
+  static const airTemp = Tone(Color(0xFFFCEBDD), Color(0xFFC0641F));
+  static const airHum = Tone(Color(0xFFE0EEFA), Color(0xFF2B78B8));
 }
 
 /// Font: Outfit. [enabled] dimatikan di widget test agar tidak mengunduh font.

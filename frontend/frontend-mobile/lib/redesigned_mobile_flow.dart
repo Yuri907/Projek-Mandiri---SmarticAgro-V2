@@ -707,6 +707,23 @@ class _FlowHomeState extends State<FlowHome> {
     );
   }
 
+  /// Suhu & kelembapan udara terakhir dari alat (monitoring).
+  (double, double)? _deviceAir;
+
+  /// Pengukuran lama tidak menyimpan data udara: pakai data udara terakhir
+  /// dari alat (sama seperti yang dipakai backend untuk model AI).
+  SensorData _withAir(SensorData d) {
+    final air = _deviceAir;
+    if (air == null || (d.airTemperature != null && d.airHumidity != null)) return d;
+    return SensorData(
+      n: d.n, p: d.p, k: d.k, temperature: d.temperature, humidity: d.humidity, pH: d.pH, ec: d.ec,
+      latitude: d.latitude, longitude: d.longitude, altitude: d.altitude, satellites: d.satellites,
+      timestamp: d.timestamp, mqttStatus: d.mqttStatus,
+      airTemperature: d.airTemperature ?? air.$1,
+      airHumidity: d.airHumidity ?? air.$2,
+    );
+  }
+
   Future<void> _refreshSensor() async {
     if (_loading) return;
     setState(() => _loading = true);
@@ -714,6 +731,9 @@ class _FlowHomeState extends State<FlowHome> {
     if (!mounted) return;
     setState(() => _loading = false);
     if (latest != null) {
+      if (latest.airTemperature != null && latest.airHumidity != null) {
+        _deviceAir = (latest.airTemperature!, latest.airHumidity!);
+      }
       // Data yang sudah ada sebelum aplikasi dibuka bukan pengukuran akun ini.
       final isNew = _deviceTime != null && latest.timestamp > _deviceTime!;
       _deviceTime = latest.timestamp;
@@ -765,8 +785,9 @@ class _FlowHomeState extends State<FlowHome> {
   Future<void> _analyze() async {
     if (_predicting) return;
     // Analisis memakai angka yang sedang tampil: data live jika mengalir dan sensor terbaca.
-    final s = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
-    if (s == null) return;
+    final picked = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
+    if (picked == null) return;
+    final s = _withAir(picked);
     _saveUnsaved();
     setState(() => _predicting = true);
     // Rekomendasi dari model AI di server (top 3, sudah disaring altitude).
@@ -779,6 +800,9 @@ class _FlowHomeState extends State<FlowHome> {
       'pH': s.pH,
       'altitude': s.altitude,
       'ec': s.ec,
+      // Model 9 parameter. Jika kosong, backend memakai kiriman terakhir alat.
+      if (s.airTemperature != null) 'air_temperature': s.airTemperature!,
+      if (s.airHumidity != null) 'air_humidity': s.airHumidity!,
     });
     if (!mounted) return;
     final ok = result != null && result.topCrops.isNotEmpty;
@@ -1062,7 +1086,7 @@ class _FlowHomeState extends State<FlowHome> {
     // Tampilkan data live jika sedang mengalir; kalau tidak, pengukuran terakhir akun ini.
     final streaming = _liveFresh;
     final measured = streaming ? _live!.data : _sensor;
-    final s = measured ?? _noReading; // belum pernah mengukur: semua 0
+    final s = measured == null ? _noReading : _withAir(measured); // belum pernah mengukur: semua 0
     final check = checkReading(s);
     return RefreshIndicator(
       onRefresh: () async {
@@ -1116,7 +1140,7 @@ class _FlowHomeState extends State<FlowHome> {
             else
               FadeSlideIn(
                 delay: const Duration(milliseconds: 120),
-                child: _FieldCard(data: s, live: !_loading, streaming: streaming, onTap: () => _openDetail(s)),
+                child: _FieldCard(data: s, live: !_loading, streaming: streaming),
               ),
             const SizedBox(height: 22),
             FadeSlideIn(
@@ -1145,8 +1169,10 @@ class _FlowHomeState extends State<FlowHome> {
                     delay: Duration(milliseconds: 220 + i * 60),
                     child: MetricTile(
                       spec: Metrics.home[i],
-                      value: Metrics.home[i].valueOf(s),
-                      onTap: () => showMetricSheet(context, Metrics.home[i], Metrics.home[i].valueOf(s), onSeeAll: () => _openDetail(s)),
+                      value: Metrics.home[i].valueOrNull(s),
+                      onTap: Metrics.home[i].valueOrNull(s) == null
+                          ? null
+                          : () => showMetricSheet(context, Metrics.home[i], Metrics.home[i].valueOf(s), onSeeAll: () => _openDetail(s)),
                     ),
                   ),
               ],
@@ -1355,8 +1381,7 @@ class _FieldCard extends StatelessWidget {
   final SensorData data;
   final bool live;
   final bool streaming;
-  final VoidCallback onTap;
-  const _FieldCard({required this.data, required this.live, required this.streaming, required this.onTap});
+  const _FieldCard({required this.data, required this.live, required this.streaming});
 
   @override
   Widget build(BuildContext context) {
@@ -1366,7 +1391,6 @@ class _FieldCard extends StatelessWidget {
       dark: true,
       radius: 24,
       padding: EdgeInsets.zero,
-      onTap: onTap,
       child: Stack(children: [
             const Positioned(right: 0, bottom: 0, width: 170, height: 70, child: CustomPaint(painter: _CardHillsPainter())),
             Padding(
@@ -1396,7 +1420,6 @@ class _FieldCard extends StatelessWidget {
                       ),
                     ]),
                   ),
-                  Icon(Icons.chevron_right_rounded, color: SA.a(Colors.white, .8)),
                 ]),
                 const SizedBox(height: 14),
                 Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -2145,7 +2168,9 @@ class FlowSoilDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = readingTime(data);
     final check = checkReading(data);
-    final idealCount = Metrics.all.where((m) => m.levelOf(m.valueOf(data)) == Level.ideal).length;
+    // Parameter yang ada datanya (data udara tidak ada di pengukuran lama).
+    final metrics = Metrics.all.where((m) => m.valueOrNull(data) != null).toList();
+    final idealCount = metrics.where((m) => m.levelOf(m.valueOf(data)) == Level.ideal).length;
 
     return _GlassPage(
       title: 'Detail Kondisi Lahan',
@@ -2159,7 +2184,7 @@ class FlowSoilDetail extends StatelessWidget {
                   Text.rich(
                     TextSpan(children: [
                       TextSpan(text: '$idealCount', style: numStyle(size: 26, color: SA.leaf)),
-                      TextSpan(text: ' / ${Metrics.all.length} parameter ideal'),
+                      TextSpan(text: ' / ${metrics.length} parameter ideal'),
                     ]),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
@@ -2177,9 +2202,9 @@ class FlowSoilDetail extends StatelessWidget {
           Panel(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Column(children: [
-              for (var i = 0; i < Metrics.all.length; i++) ...[
+              for (var i = 0; i < metrics.length; i++) ...[
                 if (i > 0) const Divider(),
-                MetricRow(spec: Metrics.all[i], value: Metrics.all[i].valueOf(data)),
+                MetricRow(spec: metrics[i], value: metrics[i].valueOf(data)),
               ],
             ]),
           ),

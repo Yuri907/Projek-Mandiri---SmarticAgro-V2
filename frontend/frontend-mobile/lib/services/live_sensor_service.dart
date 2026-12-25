@@ -107,6 +107,8 @@ class LiveSensorService {
         satellites: 0,
         timestamp: now.millisecondsSinceEpoch / 1000,
         mqttStatus: 'LIVE',
+        airTemperature: d['air_temperature'] == null ? null : n('air_temperature'),
+        airHumidity: d['air_humidity'] == null ? null : n('air_humidity'),
       ),
     ));
   }

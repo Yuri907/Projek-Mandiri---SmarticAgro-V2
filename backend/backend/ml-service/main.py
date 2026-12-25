@@ -19,7 +19,8 @@ app = FastAPI(title="SmartICAgro ML Service")
 model = None
 scaler = None
 labels = None
-feature_columns = []  # diisi dari model saat startup
+model_features = []   # nama fitur asli di model (urutan kolom saat dilatih)
+feature_columns = []  # nama field request untuk tiap fitur model
 altitude_df = None
 TOP_N = 3  # jumlah rekomendasi yang dikirim ke aplikasi
 
@@ -32,6 +33,8 @@ FEATURE_ALIASES = {
     "nitrogen": "N",
     "phosphorus": "P",
     "potassium": "K",
+    "air_temperature": "air_temperature",
+    "air_humidity": "air_humidity",
 }
 
 # ======================================================
@@ -39,7 +42,7 @@ FEATURE_ALIASES = {
 # ======================================================
 @app.on_event("startup")
 async def startup_event():
-    global model, scaler, labels, altitude_df, feature_columns
+    global model, scaler, labels, altitude_df, feature_columns, model_features
     
     BASE_DIR = os.path.dirname(__file__)
     MODEL_PATH = os.path.join(BASE_DIR, "models", "model_tanaman.joblib")
@@ -50,8 +53,12 @@ async def startup_event():
         model_bundle = joblib.load(MODEL_PATH)
         model = model_bundle["model"]
         scaler = model_bundle["scaler"]
-        labels = [str(c) for c in model.classes_]
-        feature_columns = [FEATURE_ALIASES[name] for name in model_bundle["features"]]
+        # Model baru menyimpan label asli di label_encoder (classes_ model = angka 0..n).
+        encoder = model_bundle.get("label_encoder")
+        classes = encoder.classes_ if encoder is not None else model.classes_
+        labels = [str(c) for c in classes]
+        model_features = list(model_bundle["features"])
+        feature_columns = [FEATURE_ALIASES[name] for name in model_features]
         print("[STARTUP] Model loaded successfully")
     except Exception as e:
         print(f"[ERROR] Model load failed: {str(e)}")
@@ -80,6 +87,8 @@ class PredictRequest(BaseModel):
     ph: Optional[float] = None
     altitude: Optional[float] = 0.0
     ec: Optional[float] = None
+    air_temperature: Optional[float] = None
+    air_humidity: Optional[float] = None
 
 # ======================================================
 # HELPER FUNCTIONS
@@ -127,15 +136,22 @@ async def predict_crop(data: PredictRequest):
         input_values = {
             "N": data.N, "P": data.P, "K": data.K,
             "temperature": data.temperature, "humidity": data.humidity,
-            "pH": ph_val, "ec": data.ec
+            "pH": ph_val, "ec": data.ec,
+            "air_temperature": data.air_temperature, "air_humidity": data.air_humidity,
         }
         missing = [column for column in feature_columns if input_values.get(column) is None]
         if missing:
             raise HTTPException(status_code=422, detail=f"Parameter wajib untuk model ini: {', '.join(missing)}")
-        features = np.array([[input_values[column] for column in feature_columns]], dtype=float)
+        values = [float(input_values[column]) for column in feature_columns]
 
-        features_scaled = scaler.transform(features)
-        
+        # Sensor gagal baca: >= 3 nilai 0, atau suhu/kelembapan tanah <= 0.
+        zeros = sum(1 for v in values if v == 0)
+        if zeros >= 3 or data.temperature <= 0 or data.humidity <= 0:
+            raise HTTPException(status_code=422, detail="Data sensor tidak valid (sensor gagal baca). Silakan ukur ulang.")
+
+        features = pd.DataFrame([values], columns=model_features)
+        features_scaled = pd.DataFrame(scaler.transform(features), columns=model_features)
+
         proba = model.predict_proba(features_scaled)[0]
 
         # If altitude > 0, check more candidates for filtering
@@ -156,6 +172,14 @@ async def predict_crop(data: PredictRequest):
         else:
             final_crops = top_crops[:TOP_N]
 
+        # Sesuai panduan tim ML: skor = kecocokan relatif di antara 3 rekomendasi (total 100%).
+        total = sum(item["probability"] for item in final_crops)
+        if total > 0:
+            final_crops = [
+                {**item, "probability": round(item["probability"] / total * 100, 2)}
+                for item in final_crops
+            ]
+
         return {
             "status": "success",
             "data": {
@@ -165,6 +189,8 @@ async def predict_crop(data: PredictRequest):
                 "top_crops": final_crops
             }
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

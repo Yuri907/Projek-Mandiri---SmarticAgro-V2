@@ -13,6 +13,9 @@ class MqttService {
             humidity: 0.0,
             pH: 0.0,
             ec: 0.0,
+            // Suhu & kelembapan udara terakhir dari alat (null = belum pernah diterima).
+            air_temperature: null,
+            air_humidity: null,
             lat: 0.0,
             lon: 0.0,
             alt: 0.0,
@@ -173,6 +176,12 @@ class MqttService {
                 console.log(`${this.getTimestamp()} [DEBUG] Soil parsed - N:${this.latestSensorData.N}, P:${this.latestSensorData.P}, K:${this.latestSensorData.K}, pH:${this.latestSensorData.pH}, EC:${this.latestSensorData.ec}`);
             }
             
+            // Suhu & kelembapan udara (payload flat dari ESP32)
+            const airTemp = parseFloat(data.air_temperature);
+            const airHum = parseFloat(data.air_humidity);
+            if (Number.isFinite(airTemp)) this.latestSensorData.air_temperature = airTemp;
+            if (Number.isFinite(airHum)) this.latestSensorData.air_humidity = airHum;
+
             this.latestSensorData.timestamp = Date.now() / 1000;
             console.log(`${this.getTimestamp()} [INFO] MQTT: Data sensor diperbarui. Temp: ${this.latestSensorData.temperature}°C, GPS: (${this.latestSensorData.lat}, ${this.latestSensorData.lon})`);
             

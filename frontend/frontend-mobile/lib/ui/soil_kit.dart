@@ -48,8 +48,15 @@ class MetricSpec {
 
   Level levelOf(double v) => v < idealLo ? Level.low : (v > idealHi ? Level.high : Level.ideal);
 
-  double valueOf(SensorData d) {
+  double valueOf(SensorData d) => valueOrNull(d) ?? 0;
+
+  /// null = belum ada data (suhu/kelembapan udara pada pengukuran lama).
+  double? valueOrNull(SensorData d) {
     switch (key) {
+      case 'airTemp':
+        return d.airTemperature;
+      case 'airHum':
+        return d.airHumidity;
       case 'n':
         return d.n;
       case 'p':
@@ -95,9 +102,16 @@ class Metrics {
       key: 'ec', label: 'Konduktivitas (EC)', short: 'EC', unit: 'µS/cm', icon: Icons.bolt_rounded, tone: Tone.ec, min: 0, max: 3000, idealLo: 200, idealHi: 1500,
       desc: 'Menunjukkan jumlah garam dan hara terlarut. Terlalu rendah berarti tanah miskin hara, terlalu tinggi bisa membuat akar stres.');
 
-  /// Enam parameter di Home (sesuai wireframe); kelembapan tampil di Detail.
+  static const airTemp = MetricSpec(
+      key: 'airTemp', label: 'Suhu Udara', short: 'Suhu Udara', unit: '°C', icon: Icons.wb_sunny_rounded, tone: Tone.airTemp, min: 0, max: 50, idealLo: 20, idealHi: 32, decimals: 1,
+      desc: 'Suhu udara di sekitar lahan. Ikut dipakai model AI untuk menentukan tanaman yang cocok.');
+  static const airHum = MetricSpec(
+      key: 'airHum', label: 'Kelembapan Udara', short: 'Lembap Udara', unit: '%', icon: Icons.cloud_rounded, tone: Tone.airHum, min: 0, max: 100, idealLo: 50, idealHi: 80, decimals: 1,
+      desc: 'Kelembapan udara di sekitar lahan. Ikut dipakai model AI untuk menentukan tanaman yang cocok.');
+
+  /// Enam parameter di Home (sesuai wireframe); kelembapan tanah & udara tampil di Detail.
   static const home = [n, p, k, ph, temp, ec];
-  static const all = [n, p, k, ph, temp, moist, ec];
+  static const all = [n, p, k, ph, temp, moist, ec, airTemp, airHum];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1092,7 +1106,9 @@ Widget levelText(MetricSpec spec, double v, {double size = 11}) {
 /// Kartu pastel 3×2 di Home (sesuai wireframe).
 class MetricTile extends StatelessWidget {
   final MetricSpec spec;
-  final double value;
+
+  /// null = belum ada data, tampil "—".
+  final double? value;
   final VoidCallback? onTap;
   const MetricTile({super.key, required this.spec, required this.value, this.onTap});
 
@@ -1109,11 +1125,18 @@ class MetricTile extends StatelessWidget {
             child: Text(spec.short, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: spec.tone.fg)),
           ),
           const Spacer(),
-          FittedBox(fit: BoxFit.scaleDown, child: CountUp(value: value, decimals: spec.decimals, style: numStyle(size: 26, color: spec.tone.fg))),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: value == null
+                ? Text('—', style: numStyle(size: 26, color: spec.tone.fg))
+                : CountUp(value: value!, decimals: spec.decimals, style: numStyle(size: 26, color: spec.tone.fg)),
+          ),
           const SizedBox(height: 2),
           Text(spec.unit.isEmpty ? 'pH' : spec.unit, style: TextStyle(fontSize: 11, color: SA.a(spec.tone.fg, .75))),
           const Spacer(),
-          levelText(spec, value, size: 10.5),
+          value == null
+              ? const Text('Belum ada data', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: SA.muted))
+              : levelText(spec, value!, size: 10.5),
         ]),
       );
 }

@@ -92,6 +92,8 @@ class SensorService {
         'sat': latest['gps_satellites'] ?? 0,
         'timestamp': receivedAt.millisecondsSinceEpoch / 1000,
         'status_mqtt': 'CONNECTED',
+        if (latest['air_temperature'] != null) 'air_temperature': _number(latest['air_temperature']),
+        if (latest['air_humidity'] != null) 'air_humidity': _number(latest['air_humidity']),
       });
     } catch (e) {
       print('Error fetching sensor data: $e');
