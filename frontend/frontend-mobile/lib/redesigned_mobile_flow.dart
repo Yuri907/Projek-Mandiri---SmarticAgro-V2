@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -550,6 +550,8 @@ class _FlowHomeState extends State<FlowHome> {
     _liveSub = _liveService.readings.listen((r) {
       if (!mounted) return;
       setState(() => _live = r);
+      // Halaman Detail yang sedang terbuka ikut diperbarui (realtime).
+      _detailData?.value = _withAir(r.data);
       if (r.sensorsOk) _measured(r.data);
       // Beri tahu hanya saat status berubah (tidak tiap 5 detik).
       final check = checkReading(r.data);
@@ -848,7 +850,16 @@ class _FlowHomeState extends State<FlowHome> {
   void _openPastRecommendation(RecommendationRecord r) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => FlowRecommendation(result: r.result, basis: r.basis)));
 
-  void _openDetail(SensorData d) => Navigator.push(context, MaterialPageRoute(builder: (_) => FlowSoilDetail(data: d)));
+  /// Data untuk halaman Detail yang sedang terbuka; diisi ulang tiap data live masuk.
+  ValueNotifier<SensorData>? _detailData;
+
+  Future<void> _openDetail(SensorData d) async {
+    final notifier = ValueNotifier(d);
+    _detailData = notifier;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => FlowSoilDetail(data: notifier)));
+    if (identical(_detailData, notifier)) _detailData = null;
+    notifier.dispose();
+  }
 
   void _notifications() {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -2161,11 +2172,17 @@ class _HistoryTile extends StatelessWidget {
 // ═════════════════════════════════════════════════════════════════════════════
 
 class FlowSoilDetail extends StatelessWidget {
-  final SensorData data;
+  /// Berubah otomatis saat data live dari alat masuk.
+  final ValueListenable<SensorData> data;
   const FlowSoilDetail({super.key, required this.data});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<SensorData>(
+        valueListenable: data,
+        builder: (context, data, _) => _build(context, data),
+      );
+
+  Widget _build(BuildContext context, SensorData data) {
     final t = readingTime(data);
     final check = checkReading(data);
     // Parameter yang ada datanya (data udara tidak ada di pengukuran lama).
