@@ -786,9 +786,16 @@ class _FlowHomeState extends State<FlowHome> {
 
   Future<void> _analyze() async {
     if (_predicting) return;
-    // Analisis memakai angka yang sedang tampil: data live jika mengalir dan sensor terbaca.
-    final picked = (_liveFresh && _live!.sensorsOk) ? _live!.data : _sensor;
-    if (picked == null) return;
+    // Rekomendasi hanya dari data live alat yang sedang tertancap dan valid,
+    // tidak memakai pengukuran lama.
+    final live = _live;
+    if (!_liveFresh || live == null || !live.sensorsOk || !checkReading(live.data).valid) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Tancapkan alat ke tanah dulu, lalu tunggu data sensor masuk.')));
+      return;
+    }
+    final picked = live.data;
     final s = _withAir(picked);
     _saveUnsaved();
     setState(() => _predicting = true);
