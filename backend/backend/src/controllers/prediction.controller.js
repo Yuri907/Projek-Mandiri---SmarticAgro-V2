@@ -171,7 +171,7 @@ class PredictionController {
                 pH: parseFloat(latestData.pH),
                 ec: parseFloat(latestData.ec),
                 ...(await airValues(req.body)),
-                altitude: parseFloat(req.query.altitude || req.body.altitude || 0) 
+                altitude: parseFloat(req.query.altitude || req.body.altitude || latestData.alt || 0) 
             };
 
             try {

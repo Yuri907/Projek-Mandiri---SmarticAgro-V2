@@ -85,7 +85,7 @@ class PredictRequest(BaseModel):
     humidity: float
     pH: Optional[float] = None
     ph: Optional[float] = None
-    altitude: Optional[float] = 0.0
+    altitude: Optional[float] = None
     ec: Optional[float] = None
     air_temperature: Optional[float] = None
     air_humidity: Optional[float] = None
@@ -93,27 +93,20 @@ class PredictRequest(BaseModel):
 # ======================================================
 # HELPER FUNCTIONS
 # ======================================================
-def filter_by_altitude(top_crops, altitude):
-    if altitude_df is None:
-        return top_crops
-        
-    filtered = []
-    for item in top_crops:
-        crop_name = item["crop"].lower()
-        rule = altitude_df[altitude_df["crop"] == crop_name]
-        
-        if rule.empty:
-            # Belum ada aturan altitude untuk tanaman ini: jangan dibuang
-            filtered.append(item)
-            continue
-            
-        min_alt = rule.iloc[0]["min_altitude"]
-        max_alt = rule.iloc[0]["max_altitude"]
-        
-        if min_alt <= altitude <= max_alt:
-            filtered.append(item)
-            
-    return filtered
+def altitude_weight(crop, altitude):
+    """Bobot kecocokan ketinggian (flowchart langkah 10-11).
+    1 jika altitude di dalam rentang tanaman, turun linear di luar rentang
+    sejauh altitude_tolerance, minimal 0.1. Tanpa altitude/aturan: 1."""
+    if altitude_df is None or altitude is None or altitude != altitude:
+        return 1.0
+    rule = altitude_df[altitude_df["crop"] == crop.strip().lower()]
+    if rule.empty:
+        return 1.0
+    lo = float(rule.iloc[0]["min_altitude"])
+    hi = float(rule.iloc[0]["max_altitude"])
+    tol = float(rule.iloc[0]["altitude_tolerance"])
+    jarak = max(lo - altitude, altitude - hi, 0.0)
+    return max(0.1, 1.0 - jarak / tol)
 
 # ======================================================
 # ROUTES
@@ -154,31 +147,23 @@ async def predict_crop(data: PredictRequest):
 
         proba = model.predict_proba(features_scaled)[0]
 
-        # If altitude > 0, check more candidates for filtering
-        num_candidates = 15 if data.altitude > 0 else TOP_N
-        top_indices = np.argsort(proba)[::-1][:num_candidates]
-        
-        top_crops = [
-            {
-                "crop": labels[idx],
-                "probability": round(float(proba[idx]) * 100, 2)
-            }
-            for idx in top_indices
+        # Flowchart langkah 10-14: bobot altitude dikalikan ke skor SEMUA
+        # tanaman (tidak ada yang dibuang), lalu diurutkan dan diambil top 3.
+        # Altitude tidak masuk ke model.
+        scored = sorted(
+            (
+                (labels[idx], float(proba[idx]) * altitude_weight(labels[idx], data.altitude))
+                for idx in range(len(proba))
+            ),
+            key=lambda item: -item[1],
+        )[:TOP_N]
+
+        # Persentase dihitung ulang supaya total top 3 = 100%.
+        total = sum(score for _, score in scored) or 1.0
+        final_crops = [
+            {"crop": crop, "probability": round(score / total * 100, 2)}
+            for crop, score in scored
         ]
-
-        if data.altitude > 0:
-            altitude_filtered = filter_by_altitude(top_crops, data.altitude)
-            final_crops = altitude_filtered[:TOP_N] if altitude_filtered else top_crops[:TOP_N]
-        else:
-            final_crops = top_crops[:TOP_N]
-
-        # Sesuai panduan tim ML: skor = kecocokan relatif di antara 3 rekomendasi (total 100%).
-        total = sum(item["probability"] for item in final_crops)
-        if total > 0:
-            final_crops = [
-                {**item, "probability": round(item["probability"] / total * 100, 2)}
-                for item in final_crops
-            ]
 
         return {
             "status": "success",
