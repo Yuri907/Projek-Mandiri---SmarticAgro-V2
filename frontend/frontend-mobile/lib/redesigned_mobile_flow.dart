@@ -341,7 +341,6 @@ class FlowRegister extends StatefulWidget {
 class _FlowRegisterState extends State<FlowRegister> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
-  final _land = TextEditingController();
   final _email = TextEditingController();
   final _pass = TextEditingController();
   final _confirm = TextEditingController();
@@ -349,7 +348,7 @@ class _FlowRegisterState extends State<FlowRegister> {
 
   @override
   void dispose() {
-    for (final c in [_name, _land, _email, _pass, _confirm]) {
+    for (final c in [_name, _email, _pass, _confirm]) {
       c.dispose();
     }
     super.dispose();
@@ -359,7 +358,7 @@ class _FlowRegisterState extends State<FlowRegister> {
     if (!_form.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
-    final r = await AuthService().register(_name.text.trim(), _email.text.trim(), _pass.text, landName: _land.text.trim());
+    final r = await AuthService().register(_name.text.trim(), _email.text.trim(), _pass.text);
     if (!mounted) return;
     setState(() => _busy = false);
     if (r['success'] == true) {
@@ -383,17 +382,6 @@ class _FlowRegisterState extends State<FlowRegister> {
                 icon: Icons.person_outline_rounded,
                 validator: (v) => _required(v, 'Nama'),
                 autofill: const [AutofillHints.name],
-              ),
-              FieldInput(
-                controller: _land,
-                label: 'Nama lahan',
-                icon: Icons.place_outlined,
-                helper: 'Contoh: Pekarangan rumah. Lahan lain bisa ditambah nanti.',
-                validator: (v) {
-                  final t = v?.trim() ?? '';
-                  if (t.isEmpty) return 'Nama lahan harus diisi';
-                  return t.length > 60 ? 'Maksimal 60 karakter' : null;
-                },
               ),
               FieldInput(
                 controller: _email,
