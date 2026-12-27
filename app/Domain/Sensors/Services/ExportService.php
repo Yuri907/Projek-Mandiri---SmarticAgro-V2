@@ -4,6 +4,7 @@ namespace App\Domain\Sensors\Services;
 
 use App\Domain\Sensors\Contracts\SensorReadRepository;
 use App\Domain\Sensors\DTOs\SensorReading;
+use App\Domain\Sensors\Support\HarvestLabels;
 use App\Domain\Sensors\Support\XlsxWriter;
 use Carbon\CarbonImmutable;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -11,7 +12,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ExportService
 {
     /**
-     * Export columns, in order. Names match the team's original dataset exactly.
+     * Export columns, in order. Names match the team's labelled dataset.
      */
     public const COLUMNS = [
         'id',
@@ -31,6 +32,8 @@ class ExportService
         'longitude',
         'tanggal',
         'waktu',
+        'crop',
+        'grade',
         'received_at_wib',
     ];
 
@@ -155,6 +158,10 @@ class ExportService
             $row[] = $local->format('Y-m-d');
             $row[] = $local->format('H:i:s');
         }
+
+        $label = HarvestLabels::for($reading->device_id, $reading->received_at);
+        $row[] = self::sanitizeCellValue($label['crop']);
+        $row[] = self::sanitizeCellValue($label['grade']);
 
         // Full WIB timestamp with microseconds, e.g. "2026-11-09 23:25:49.691029".
         // Kept as text (also in Excel) so the microseconds are preserved exactly.

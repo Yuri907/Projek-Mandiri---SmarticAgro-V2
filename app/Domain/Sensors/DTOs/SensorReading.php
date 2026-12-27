@@ -2,6 +2,8 @@
 
 namespace App\Domain\Sensors\DTOs;
 
+use App\Domain\Sensors\Support\HarvestLabels;
+
 class SensorReading
 {
     public function __construct(
@@ -80,6 +82,7 @@ class SensorReading
             'latitude' => $this->latitude,
             'longitude' => $this->longitude,
             'received_at' => $this->received_at,
+            ...HarvestLabels::for($this->device_id, $this->received_at),
         ];
     }
 }

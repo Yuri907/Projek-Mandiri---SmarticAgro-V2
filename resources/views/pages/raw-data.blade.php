@@ -115,6 +115,8 @@
                         <th scope="col" class="py-3.5 px-3.5 sticky left-0 bg-[#e3efe6] z-30 min-w-[165px] border-r-2 border-stone-200 font-black text-[#0d2014] shadow-xs">Waktu Diterima (WIB)</th>
                         <th scope="col" class="py-3.5 px-3 min-w-[125px]">Perangkat</th>
                         <th scope="col" class="py-3.5 px-3 text-right min-w-[90px]">ID Sampel</th>
+                        <th scope="col" class="py-3.5 px-3 min-w-[105px]">Crop</th>
+                        <th scope="col" class="py-3.5 px-3 text-center min-w-[70px]">Grade</th>
                         <th scope="col" class="py-3.5 px-3 text-right min-w-[105px]">Suhu Tanah</th>
                         <th scope="col" class="py-3.5 px-3 text-right min-w-[105px]">Lembap Tanah</th>
                         <th scope="col" class="py-3.5 px-3 text-right min-w-[90px]">EC Tanah</th>
@@ -144,6 +146,9 @@
                             <td class="py-3 px-3 text-right">
                                 <span class="bg-[#dcfce7] text-[#134424] font-black px-2 py-0.5 rounded-md text-xs border border-[#16a34a]/30" x-text="`#${row.sample_id}`"></span>
                             </td>
+                            <!-- Crop & Grade -->
+                            <td class="py-3 px-3 font-sans text-xs font-bold text-[#0d2014]" x-text="row.crop || '—'"></td>
+                            <td class="py-3 px-3 text-center font-black text-sm text-[#0d2014]" x-text="row.grade || '—'"></td>
                             <!-- Suhu Tanah -->
                             <td class="py-3 px-3 text-right">
                                 <span class="text-sm font-black text-[#0d2014]" x-text="formatNumber(row.soil_temperature, 2)"></span>
@@ -192,7 +197,7 @@
                     <!-- Empty State -->
                     <template x-if="items.length === 0">
                         <tr>
-                            <td colspan="15" class="py-12 text-center text-sm text-[#52755e] bg-white">
+                            <td colspan="17" class="py-12 text-center text-sm text-[#52755e] bg-white">
                                 <div class="max-w-xs mx-auto space-y-2">
                                     <div class="w-10 h-10 rounded-full bg-stone-100 mx-auto flex items-center justify-center text-[#1b5e32]">
                                         <i data-lucide="database-zap" class="w-5 h-5"></i>

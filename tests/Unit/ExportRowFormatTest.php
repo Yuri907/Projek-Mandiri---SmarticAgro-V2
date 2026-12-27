@@ -38,7 +38,7 @@ class ExportRowFormatTest extends TestCase
         $row = app(ExportService::class)->formatReadingRow($this->sampleReading());
 
         $this->assertSame(
-            '1,smartic_agro_01,1,25.50,60.20,1200,6.50,45,30,120,28.30,65.40,125.50,-6.12345678,106.87654321,2026-11-09,23:25:49,2026-11-09 23:25:49.691029',
+            '1,smartic_agro_01,1,25.50,60.20,1200,6.50,45,30,120,28.30,65.40,125.50,-6.12345678,106.87654321,2026-11-09,23:25:49,,,2026-11-09 23:25:49.691029',
             implode(',', $row)
         );
     }
@@ -61,7 +61,25 @@ class ExportRowFormatTest extends TestCase
         $this->assertSame('', $row[13]);      // latitude missing
         $this->assertSame('', $row[15]);      // tanggal
         $this->assertSame('', $row[16]);      // waktu
-        $this->assertSame('', $row[17]);      // received_at_wib
+        $this->assertSame('', $row[17]);      // crop
+        $this->assertSame('', $row[18]);      // grade
+        $this->assertSame('', $row[19]);      // received_at_wib
+    }
+
+    public function test_labelled_reading_gets_crop_and_grade_from_device_and_wib_time(): void
+    {
+        // 10:54:31 UTC = 17:54:31 WIB, the first row of the labelled dataset
+        $reading = SensorReading::fromArray([
+            'record_key' => '1',
+            'device_id' => 'smartic_agro_01',
+            'received_at' => '2026-10-28 10:54:31.5+00',
+        ]);
+
+        $row = app(ExportService::class)->formatReadingRow($reading);
+
+        $this->assertSame(['edamame', 'B'], [$row[17], $row[18]]);
+        $this->assertSame('edamame', $reading->toArray()['crop']);
+        $this->assertSame('B', $reading->toArray()['grade']);
     }
 
     public function test_excel_row_uses_real_date_and_time_serials(): void
