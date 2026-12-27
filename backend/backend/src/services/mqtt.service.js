@@ -157,21 +157,21 @@ class MqttService {
             // Parse soil data - support both lowercase and uppercase
             if (soilData) {
                 // Temperature
-                this.latestSensorData.temperature = parseFloat(soilData.temperature || soilData.Temperature || soilData.temp) || 0.0;
+                this.latestSensorData.temperature = parseFloat(soilData.soil_temperature ?? soilData.temperature ?? soilData.Temperature ?? soilData.temp) || 0.0;
                 
                 // Humidity
-                this.latestSensorData.humidity = parseFloat(soilData.humidity || soilData.Humidity) || 0.0;
+                this.latestSensorData.humidity = parseFloat(soilData.soil_moisture ?? soilData.humidity ?? soilData.Humidity) || 0.0;
                 
                 // N, P, K (NPK nutrients)
-                this.latestSensorData.N = parseFloat(soilData.n || soilData.N) || 0.0;
-                this.latestSensorData.P = parseFloat(soilData.p || soilData.P) || 0.0;
-                this.latestSensorData.K = parseFloat(soilData.k || soilData.K) || 0.0;
+                this.latestSensorData.N = parseFloat(soilData.nitrogen ?? soilData.n ?? soilData.N) || 0.0;
+                this.latestSensorData.P = parseFloat(soilData.phosphorus ?? soilData.p ?? soilData.P) || 0.0;
+                this.latestSensorData.K = parseFloat(soilData.potassium ?? soilData.k ?? soilData.K) || 0.0;
                 
                 // pH
-                this.latestSensorData.pH = parseFloat(soilData.ph || soilData.pH || soilData.Ph) || 0.0;
+                this.latestSensorData.pH = parseFloat(soilData.soil_ph ?? soilData.ph ?? soilData.pH ?? soilData.Ph) || 0.0;
                 
                 // EC (Electrical Conductivity)
-                this.latestSensorData.ec = parseFloat(soilData.ec || soilData.EC || soilData.Ec) || 0.0;
+                this.latestSensorData.ec = parseFloat(soilData.soil_ec ?? soilData.ec ?? soilData.EC ?? soilData.Ec) || 0.0;
                 
                 console.log(`${this.getTimestamp()} [DEBUG] Soil parsed - N:${this.latestSensorData.N}, P:${this.latestSensorData.P}, K:${this.latestSensorData.K}, pH:${this.latestSensorData.pH}, EC:${this.latestSensorData.ec}`);
             }

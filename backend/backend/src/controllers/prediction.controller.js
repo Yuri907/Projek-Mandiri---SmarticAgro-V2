@@ -41,6 +41,19 @@ async function airValues(body) {
     return { air_temperature: airTemperature, air_humidity: airHumidity };
 }
 
+/** Kirim Top 3 rekomendasi ke MQTT untuk layar DWIN di alat. */
+function publishTop3(result) {
+    if (!result || !result.data || !result.data.top_crops) return;
+    const top3 = result.data.top_crops
+        .slice(0, 3)
+        .map(item => ({
+            crop: item.crop,
+            probability: item.probability
+        }));
+    mqttService.publishRecommendation(top3);
+    console.log('Rekomendasi dipublish ke MQTT:', top3);
+}
+
 /** Teruskan error validasi dari layanan model (422) ke aplikasi. */
 function sendMlError(res, apiError) {
     const status = apiError.response && apiError.response.status;
@@ -112,6 +125,7 @@ class PredictionController {
             try {
                 const response = await axios.post(`${ML_SERVICE_URL}/predict`, inputData);
                 res.json(response.data);
+                publishTop3(response.data);
             } catch (apiError) {
                 return sendMlError(res, apiError);
             }
@@ -183,18 +197,7 @@ class PredictionController {
                 res.json(finalResponse);
                 
                 // Publish recommendation to MQTT for ESP32/LCD
-                if (parsedResult.data && parsedResult.data.top_crops) {
-                    // Ambil top 3 tanaman dengan format crop dan probability
-                    const top3 = parsedResult.data.top_crops
-                        .slice(0, 3)
-                        .map(item => ({
-                            crop: item.crop,
-                            probability: item.probability
-                        }));
-                    
-                    mqttService.publishRecommendation(top3);
-                    console.log('Rekomendasi dipublish ke MQTT:', top3);
-                }
+                publishTop3(parsedResult);
             } catch (apiError) {
                 return sendMlError(res, apiError);
             }
