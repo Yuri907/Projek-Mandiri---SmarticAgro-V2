@@ -7,7 +7,7 @@ module.exports = {
     commandTopic: process.env.MQTT_COMMAND_TOPIC || 'smarticagro/v2/command',
     // Data real-time dari ESP32 (tidak disimpan ke DB), diteruskan ke app lewat WebSocket
     liveTopic: process.env.MQTT_LIVE_TOPIC || 'smarticagro/live/sensor',
-    recommendationTopic: process.env.MQTT_RECOMMENDATION_TOPIC || 'smartfarming/recommendation',
+    recommendationTopic: process.env.MQTT_RECOMMENDATION_TOPIC || 'smarticagro/v2/rekomendasi/smartic_agro_01',
     clientId: process.env.MQTT_CLIENT_ID || `smartic-app-${require('os').hostname()}`,
     options: {
         clean: true,

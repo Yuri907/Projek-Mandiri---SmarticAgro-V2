@@ -231,7 +231,7 @@ class MqttService {
             return false;
         }
 
-        const topic = mqttConfig.recommendationTopic || "smartfarming/recommendation";
+        const topic = mqttConfig.recommendationTopic || "smarticagro/v2/rekomendasi/smartic_agro_01";
         const payload = {
             recommendations: recommendations,
             timestamp: Date.now()
